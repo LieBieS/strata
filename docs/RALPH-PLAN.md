@@ -7,6 +7,9 @@ when reached, because their design depends on earlier measurements.
 ## How to use this file
 
 - Tasks are ordered. Do not skip ahead; dependencies are real.
+- Do not stop after a single task or iteration. Continue executing tasks
+  until a phase boundary, explicit human checkpoint, blocker or user
+  interruption.
 - A task is DONE only when its **verify** command passes with the stated
   **pass criterion**. Not when the code looks right.
 - Never weaken a test to make it pass. If a criterion is genuinely wrong,
