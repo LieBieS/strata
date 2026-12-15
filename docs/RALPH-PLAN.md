@@ -89,6 +89,8 @@ lands - never loosened.
 - Pass: gain test numeric match.
 
 ### T006 - Band model skeleton
+**Status: COMPLETE**
+
 - Deliverable: fixed array of 32 band slots preallocated in prepareToPlay;
   band struct with type (point/region), shape, static gain, freq/range, active
   flag. Adding a band = message-thread build + atomic publish (RCU). No

@@ -170,6 +170,7 @@ void StrataAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     outputGainSmoothed.setCurrentAndTargetValue(
         juce::Decibels::decibelsToGain(outputGainParameter->load()));
     wetSmoothed.setCurrentAndTargetValue(dryWetParameter->load() / 100.0f);
+    bands.prepare(sampleRate, samplesPerBlock);
 
     dryBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
 }
@@ -190,6 +191,8 @@ bool StrataAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
 void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    strata::BandModel::AudioCallbackScope audioCallbackScope(bands);
+    bands.publishActiveBandMask();
 
     const auto totalNumInputChannels = getTotalNumInputChannels();
     const auto totalNumOutputChannels = getTotalNumOutputChannels();
@@ -267,6 +270,26 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     if (outputGainActive)
         applySmoothedGain(buffer, outputGainSmoothed);
+}
+
+int StrataAudioProcessor::addBand(const strata::BandSpec& spec)
+{
+    return bands.addBand(spec);
+}
+
+bool StrataAudioProcessor::removeBand(int index)
+{
+    return bands.removeBand(index);
+}
+
+bool StrataAudioProcessor::isBandActive(int index) const
+{
+    return bands.isBandActive(index);
+}
+
+std::uint32_t StrataAudioProcessor::activeBandMask() const
+{
+    return bands.activeBandMask();
 }
 
 bool StrataAudioProcessor::hasEditor() const

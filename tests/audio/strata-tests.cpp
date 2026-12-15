@@ -1,7 +1,14 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "engine/BandModel.h"
+
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <thread>
+#include <vector>
 #include <cstdio>
 #include <memory>
 #include <string_view>
@@ -156,6 +163,176 @@ bool testGlobalParams()
     return true;
 }
 
+
+int addBandWithRetry(strata::BandController& controller, const strata::BandSpec& spec)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (const auto index = controller.addBand(spec); index >= 0)
+            return index;
+
+        std::this_thread::yield();
+    }
+
+    return -1;
+}
+
+bool testBandLifecycle()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "band-lifecycle: failed to create processor\n");
+        return false;
+    }
+
+    auto* bandController = dynamic_cast<strata::BandController*>(processor.get());
+
+    if (bandController == nullptr)
+    {
+        std::fprintf(stderr, "band-lifecycle: processor does not expose BandController\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+
+    juce::AudioBuffer<float> renderBuffer(channels, blockSize);
+    juce::MidiBuffer midi;
+    std::atomic<bool> renderThreadReady { false };
+    std::atomic<bool> startRendering { false };
+    std::atomic<bool> mutationsDone { false };
+    double maxDelta = 0.0;
+
+    std::thread audioThread([&] {
+        renderThreadReady.store(true, std::memory_order_release);
+
+        while (! startRendering.load(std::memory_order_acquire))
+            std::this_thread::yield();
+
+        std::array<float, 2> previousOutput {};
+        bool hasPreviousOutput = false;
+        std::uint64_t firstSampleIndex = 0;
+
+        while (! mutationsDone.load(std::memory_order_acquire))
+        {
+            for (int sample = 0; sample < blockSize; ++sample)
+            {
+                const auto timeSeconds = static_cast<double>(firstSampleIndex + static_cast<std::uint64_t>(sample)) / sampleRate;
+                const auto value = static_cast<float>(0.5 * std::sin(2.0 * juce::MathConstants<double>::pi * 10.0 * timeSeconds));
+
+                for (int channel = 0; channel < channels; ++channel)
+                    renderBuffer.setSample(channel, sample, value);
+            }
+
+            firstSampleIndex += static_cast<std::uint64_t>(blockSize);
+            processor->processBlock(renderBuffer, midi);
+
+            for (int channel = 0; channel < channels; ++channel)
+            {
+                const auto* output = renderBuffer.getReadPointer(channel);
+
+                for (int sample = 0; sample < blockSize; ++sample)
+                {
+                    if (sample == 0 && ! hasPreviousOutput)
+                        continue;
+
+                    const auto previous = sample == 0 ? previousOutput[static_cast<size_t>(channel)]
+                                                       : output[sample - 1];
+                    const auto delta = std::abs(static_cast<double>(output[sample])
+                                                - static_cast<double>(previous));
+                    maxDelta = juce::jmax(maxDelta, delta);
+                }
+
+                previousOutput[static_cast<size_t>(channel)] = output[blockSize - 1];
+            }
+
+            hasPreviousOutput = true;
+        }
+    });
+
+    while (! renderThreadReady.load(std::memory_order_acquire))
+        std::this_thread::yield();
+
+    startRendering.store(true, std::memory_order_release);
+
+    std::string mutationError;
+    std::vector<int> liveBands;
+
+    for (int round = 0; round < 4 && mutationError.empty(); ++round)
+    {
+        for (int band = 0; band < 8; ++band)
+        {
+            const auto type = (band % 2) == 0 ? strata::BandType::point : strata::BandType::region;
+            const auto spec = strata::BandSpec {
+                type,
+                type == strata::BandType::point ? strata::BandShape::bell : strata::BandShape::plateau,
+                0.0f,
+                250.0f * static_cast<float>(band + 1),
+                100.0f * static_cast<float>(band + 1),
+                400.0f * static_cast<float>(band + 1),
+                true
+            };
+
+            const auto index = addBandWithRetry(*bandController, spec);
+
+            if (index < 0)
+            {
+                mutationError = "timed out adding band";
+                break;
+            }
+
+            if (! bandController->isBandActive(index))
+            {
+                mutationError = "added band was not published active";
+                break;
+            }
+
+            liveBands.push_back(index);
+        }
+
+        for (const auto index : liveBands)
+        {
+            if (! bandController->removeBand(index))
+            {
+                mutationError = "failed to remove band";
+                break;
+            }
+
+            if (bandController->isBandActive(index))
+            {
+                mutationError = "removed band remained active";
+                break;
+            }
+        }
+
+        liveBands.clear();
+    }
+
+    mutationsDone.store(true, std::memory_order_release);
+    audioThread.join();
+    processor->releaseResources();
+
+    if (! mutationError.empty())
+    {
+        std::fprintf(stderr, "band-lifecycle: %s\n", mutationError.c_str());
+        return false;
+    }
+
+    constexpr double clickThreshold = 0.001;
+
+    if (maxDelta > clickThreshold)
+    {
+        std::fprintf(stderr, "band-lifecycle: click discontinuity %.6f exceeds %.6f\n",
+                     maxDelta, clickThreshold);
+        return false;
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -165,6 +342,7 @@ struct TestCase
 constexpr TestCase testCases[] = {
     { "passthrough", testPassthrough },
     { "global-params", testGlobalParams },
+    { "band-lifecycle", testBandLifecycle },
 };
 }
 

@@ -2,7 +2,10 @@
 
 #include <JuceHeader.h>
 
-class StrataAudioProcessor final : public juce::AudioProcessor
+#include "engine/BandModel.h"
+
+class StrataAudioProcessor final : public juce::AudioProcessor,
+                                     public strata::BandController
 {
 public:
     StrataAudioProcessor();
@@ -31,6 +34,11 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    int addBand(const strata::BandSpec& spec) override;
+    bool removeBand(int index) override;
+    bool isBandActive(int index) const override;
+    std::uint32_t activeBandMask() const override;
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -46,6 +54,7 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGainSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> wetSmoothed { 1.0f };
     juce::AudioBuffer<float> dryBuffer;
+    strata::BandModel bands;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessor)
 };

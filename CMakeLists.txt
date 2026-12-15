@@ -41,6 +41,7 @@ target_sources(Strata
     PRIVATE
         source/PluginProcessor.cpp
         source/PluginEditor.cpp
+        source/engine/BandModel.cpp
 )
 
 target_compile_definitions(Strata
@@ -99,6 +100,7 @@ juce_add_console_app(strata-tests
 )
 
 target_sources(strata-tests PRIVATE tests/audio/strata-tests.cpp)
+target_include_directories(strata-tests PRIVATE source)
 
 target_link_libraries(strata-tests
     PRIVATE
