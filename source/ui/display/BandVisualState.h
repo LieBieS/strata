@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../dsp/filters/TPTShapeFilter.h"
+
 namespace strata
 {
 struct BandVisualState
@@ -8,6 +10,9 @@ struct BandVisualState
     float frequencyHz = 1000.0f;
     float gainDb = 0.0f;
     float q = 1.0f;
+    TPTShape shape = TPTShape::bell;
+    int slopeDbPerOctave = 12;
+    float dynamicRangeDb = 0.0f;
 };
 
 class BandVisualStateProvider

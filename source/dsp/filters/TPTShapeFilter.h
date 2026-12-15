@@ -186,18 +186,16 @@ public:
             case TPTShape::lowShelf:
             {
                 const auto outputs = stateVariable.processSample(input);
-                const auto shelfGain = std::pow(10.0, gainDb / 20.0);
                 return static_cast<float>(outputs.high
-                                          + (std::sqrt(shelfGain) / q) * outputs.band
+                                          + shelfBandScale * outputs.band
                                           + shelfGain * outputs.low);
             }
 
             case TPTShape::highShelf:
             {
                 const auto outputs = stateVariable.processSample(input);
-                const auto shelfGain = std::pow(10.0, gainDb / 20.0);
                 return static_cast<float>(shelfGain * outputs.high
-                                          + (std::sqrt(shelfGain) / q) * outputs.band
+                                          + shelfBandScale * outputs.band
                                           + outputs.low);
             }
 
@@ -214,8 +212,7 @@ public:
             case TPTShape::tilt:
             {
                 const auto outputs = tiltOnePole.processSample(input);
-                const auto tiltGain = std::pow(10.0, gainDb / 40.0);
-                return static_cast<float>(tiltGain * outputs.low + (1.0 / tiltGain) * outputs.high);
+                return static_cast<float>(tiltGain * outputs.low + inverseTiltGain * outputs.high);
             }
 
             case TPTShape::bandPass:
@@ -261,6 +258,10 @@ private:
 
     void updateParameters() noexcept
     {
+        shelfGain = std::pow(10.0, gainDb / 20.0);
+        shelfBandScale = std::sqrt(shelfGain) / q;
+        tiltGain = std::pow(10.0, gainDb / 40.0);
+        inverseTiltGain = 1.0 / tiltGain;
         bell.setParameters(static_cast<float>(frequencyHz), static_cast<float>(q), static_cast<float>(gainDb));
         stateVariable.setParameters(frequencyHz, q);
         tiltOnePole.setFrequency(frequencyHz);
@@ -287,13 +288,13 @@ private:
         if (useFirstOrder)
         {
             const auto outputs = cutOnePole.processSample(value);
-            value = shape == TPTShape::lowCut ? outputs.low : outputs.high;
+            value = shape == TPTShape::lowCut ? outputs.high : outputs.low;
         }
 
         for (std::size_t section = 0; section < secondOrderSectionCount; ++section)
         {
             const auto outputs = cutSections[section].processSample(value);
-            value = shape == TPTShape::lowCut ? outputs.low : outputs.high;
+            value = shape == TPTShape::lowCut ? outputs.high : outputs.low;
         }
 
         return value;
@@ -305,6 +306,10 @@ private:
     double q = 1.0;
     double gainDb = 0.0;
     int slopeDbPerOctave = 12;
+    double shelfGain = 1.0;
+    double shelfBandScale = 1.0;
+    double tiltGain = 1.0;
+    double inverseTiltGain = 1.0;
 
     TPTBellFilter bell;
     TPTStateVariableFilter stateVariable;

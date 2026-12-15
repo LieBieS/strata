@@ -6,11 +6,13 @@
 #include "dsp/StaticEQBand.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
 #include "ui/display/BandVisualState.h"
+#include "ui/display/BandInteractionController.h"
 
 class StrataAudioProcessor final : public juce::AudioProcessor,
                                      public strata::BandController,
                                      public strata::SpectrumAnalyserProvider,
-                                     public strata::BandVisualStateProvider
+                                     public strata::BandVisualStateProvider,
+                                     public strata::BandInteractionController
 {
 public:
     StrataAudioProcessor();
@@ -48,10 +50,29 @@ public:
     strata::BandVisualState getVisualBandState(int index) const override;
     double getVisualSampleRate() const override;
 
+    int createPointBand(float frequencyHz, float gainDb) override;
+    void deleteBand(int index) override;
+    void selectBand(int index) override;
+    int getSelectedBand() const override;
+    void setBandFrequency(int index, float frequencyHz) override;
+    void setBandGain(int index, float gainDb) override;
+    void setBandQ(int index, float q) override;
+    void setBandShape(int index, strata::TPTShape shape) override;
+    void setBandSlope(int index, int slopeDbPerOctave) override;
+    void setBandDynamicRange(int index, float rangeDb) override;
+    void beginBandGesture(int index) override;
+    void endBandGesture(int index) override;
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
+    juce::String bandParameterId(int index, const char* suffix) const;
+    juce::RangedAudioParameter* bandParameter(int index, const char* suffix);
+    void setBandParameterValue(int index, const char* suffix, float value);
+    void setBandParameterNormalised(int index, const char* suffix, float value);
+
     juce::AudioProcessorValueTreeState parameters;
+    int selectedBand = 0;
 
     std::atomic<float>* inputGainParameter = nullptr;
     std::atomic<float>* outputGainParameter = nullptr;
@@ -62,6 +83,9 @@ private:
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandFrequencyParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandGainParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandQParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandShapeParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandSlopeParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandDynamicRangeParameters {};
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inputGainSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGainSmoothed { 1.0f };

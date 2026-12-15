@@ -39,6 +39,17 @@ void applySmoothedGain(juce::AudioBuffer<float>& buffer, SmoothedValueType& smoo
         buffer.applyGain(gain);
 }
 
+strata::TPTShape shapeFromParameter(float value) noexcept
+{
+    const auto index = juce::jlimit(0, 7, juce::roundToInt(value));
+    return static_cast<strata::TPTShape>(index);
+}
+
+int slopeFromParameter(float value) noexcept
+{
+    return (juce::jlimit(0, 7, juce::roundToInt(value)) + 1) * 6;
+}
+
 void encodeMidSide(juce::AudioBuffer<float>& buffer)
 {
     if (buffer.getNumChannels() < 2)
@@ -92,6 +103,9 @@ StrataAudioProcessor::StrataAudioProcessor()
         bandFrequencyParameters[index] = parameters.getRawParameterValue(prefix + "Frequency");
         bandGainParameters[index] = parameters.getRawParameterValue(prefix + "Gain");
         bandQParameters[index] = parameters.getRawParameterValue(prefix + "Q");
+        bandShapeParameters[index] = parameters.getRawParameterValue(prefix + "Shape");
+        bandSlopeParameters[index] = parameters.getRawParameterValue(prefix + "Slope");
+        bandDynamicRangeParameters[index] = parameters.getRawParameterValue(prefix + "DynamicRange");
     }
 }
 
@@ -136,6 +150,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout StrataAudioProcessor::create
             juce::ParameterID(prefix + "Gain", 1), name + " Gain", gainRange, 0.0f, gainAttributes));
         layout.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID(prefix + "Q", 1), name + " Q", bandQRange, 1.0f));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "Shape", 1), name + " Shape",
+            juce::StringArray { "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt", "Band Pass" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "Slope", 1), name + " Slope",
+            juce::StringArray { "6 dB/oct", "12 dB/oct", "18 dB/oct", "24 dB/oct", "30 dB/oct", "36 dB/oct", "42 dB/oct", "48 dB/oct" }, 1));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "DynamicRange", 1), name + " Dynamic Range",
+            juce::NormalisableRange<float>(-18.0f, 18.0f, 0.1f), 0.0f,
+            juce::AudioParameterFloatAttributes().withLabel("dB")));
     }
 
     return { layout.begin(), layout.end() };
@@ -205,9 +229,11 @@ void StrataAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     for (std::size_t index = 0; index < staticEqBands.size(); ++index)
     {
         staticEqBands[index].prepare(sampleRate, smoothingSeconds);
-        staticEqBands[index].setCurrentAndTargetValues(bandFrequencyParameters[index]->load(),
+        staticEqBands[index].setCurrentAndTargetValues(shapeFromParameter(bandShapeParameters[index]->load()),
+                                                       bandFrequencyParameters[index]->load(),
                                                        bandQParameters[index]->load(),
-                                                       bandGainParameters[index]->load());
+                                                       bandGainParameters[index]->load(),
+                                                       slopeFromParameter(bandSlopeParameters[index]->load()));
     }
 
     dryBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
@@ -282,16 +308,18 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
         const auto gainDb = bandGainParameters[index]->load(std::memory_order_relaxed);
 
-        if (juce::approximatelyEqual(gainDb, 0.0f)
-            && ! staticEqBands[index].requiresProcessing())
+        staticEqBands[index].setTargetValues(shapeFromParameter(bandShapeParameters[index]->load(std::memory_order_relaxed)),
+                                             bandFrequencyParameters[index]->load(std::memory_order_relaxed),
+                                             bandQParameters[index]->load(std::memory_order_relaxed),
+                                             gainDb,
+                                             slopeFromParameter(bandSlopeParameters[index]->load(std::memory_order_relaxed)));
+
+        if (! staticEqBands[index].requiresProcessing())
         {
             staticEqBands[index].processUnityBypass();
             continue;
         }
 
-        staticEqBands[index].setTargetValues(bandFrequencyParameters[index]->load(std::memory_order_relaxed),
-                                             bandQParameters[index]->load(std::memory_order_relaxed),
-                                             gainDb);
         staticEqBands[index].processBlock(buffer, true);
     }
 
@@ -380,7 +408,10 @@ strata::BandVisualState StrataAudioProcessor::getVisualBandState(int index) cons
         bandActiveParameters[slot]->load(std::memory_order_relaxed) >= 0.5f,
         bandFrequencyParameters[slot]->load(std::memory_order_relaxed),
         bandGainParameters[slot]->load(std::memory_order_relaxed),
-        bandQParameters[slot]->load(std::memory_order_relaxed)
+        bandQParameters[slot]->load(std::memory_order_relaxed),
+        shapeFromParameter(bandShapeParameters[slot]->load(std::memory_order_relaxed)),
+        slopeFromParameter(bandSlopeParameters[slot]->load(std::memory_order_relaxed)),
+        bandDynamicRangeParameters[slot]->load(std::memory_order_relaxed)
     };
 }
 
@@ -388,6 +419,115 @@ double StrataAudioProcessor::getVisualSampleRate() const
 {
     const auto rate = getSampleRate();
     return rate > 0.0 ? rate : 48000.0;
+}
+
+juce::String StrataAudioProcessor::bandParameterId(int index, const char* suffix) const
+{
+    return "band" + juce::String(index) + suffix;
+}
+
+juce::RangedAudioParameter* StrataAudioProcessor::bandParameter(int index, const char* suffix)
+{
+    if (index < 0 || index >= static_cast<int>(strata::BandModel::maxBands))
+        return nullptr;
+
+    return parameters.getParameter(bandParameterId(index, suffix));
+}
+
+void StrataAudioProcessor::setBandParameterValue(int index, const char* suffix, float value)
+{
+    if (auto* parameter = bandParameter(index, suffix))
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+}
+
+void StrataAudioProcessor::setBandParameterNormalised(int index, const char* suffix, float value)
+{
+    if (auto* parameter = bandParameter(index, suffix))
+        parameter->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, value));
+}
+
+int StrataAudioProcessor::createPointBand(float frequencyHz, float gainDb)
+{
+    for (int index = 0; index < static_cast<int>(strata::BandModel::maxBands); ++index)
+    {
+        if (bandActiveParameters[static_cast<std::size_t>(index)]->load(std::memory_order_relaxed) >= 0.5f)
+            continue;
+
+        setBandParameterValue(index, "Shape", 0.0f);
+        setBandParameterValue(index, "Slope", 1.0f);
+        setBandParameterValue(index, "DynamicRange", 0.0f);
+        setBandParameterValue(index, "Frequency", frequencyHz);
+        setBandParameterValue(index, "Gain", gainDb);
+        setBandParameterValue(index, "Q", 1.0f);
+        setBandParameterNormalised(index, "Active", 1.0f);
+        selectBand(index);
+        return index;
+    }
+
+    return -1;
+}
+
+void StrataAudioProcessor::deleteBand(int index)
+{
+    if (index < 0 || index >= static_cast<int>(strata::BandModel::maxBands))
+        return;
+
+    setBandParameterNormalised(index, "Active", 0.0f);
+}
+
+void StrataAudioProcessor::selectBand(int index)
+{
+    selectedBand = index;
+}
+
+int StrataAudioProcessor::getSelectedBand() const
+{
+    return selectedBand;
+}
+
+void StrataAudioProcessor::setBandFrequency(int index, float frequencyHz)
+{
+    setBandParameterValue(index, "Frequency", frequencyHz);
+}
+
+void StrataAudioProcessor::setBandGain(int index, float gainDb)
+{
+    setBandParameterValue(index, "Gain", gainDb);
+}
+
+void StrataAudioProcessor::setBandQ(int index, float q)
+{
+    setBandParameterValue(index, "Q", q);
+}
+
+void StrataAudioProcessor::setBandShape(int index, strata::TPTShape shape)
+{
+    setBandParameterValue(index, "Shape", static_cast<float>(static_cast<int>(shape)));
+}
+
+void StrataAudioProcessor::setBandSlope(int index, int slopeDbPerOctave)
+{
+    const auto choiceIndex = juce::jlimit(0, 7, slopeDbPerOctave / 6 - 1);
+    setBandParameterValue(index, "Slope", static_cast<float>(choiceIndex));
+}
+
+void StrataAudioProcessor::setBandDynamicRange(int index, float rangeDb)
+{
+    setBandParameterValue(index, "DynamicRange", rangeDb);
+}
+
+void StrataAudioProcessor::beginBandGesture(int index)
+{
+    for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange" })
+        if (auto* parameter = bandParameter(index, suffix))
+            parameter->beginChangeGesture();
+}
+
+void StrataAudioProcessor::endBandGesture(int index)
+{
+    for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange" })
+        if (auto* parameter = bandParameter(index, suffix))
+            parameter->endChangeGesture();
 }
 
 bool StrataAudioProcessor::hasEditor() const

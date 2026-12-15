@@ -3,7 +3,7 @@
 
 StrataAudioProcessorEditor::StrataAudioProcessorEditor(StrataAudioProcessor& audioProcessor)
     : AudioProcessorEditor(&audioProcessor),
-      spectrumDisplay(audioProcessor.getSpectrumAnalyser(), audioProcessor)
+      spectrumDisplay(audioProcessor.getSpectrumAnalyser(), audioProcessor, &audioProcessor)
 {
     addAndMakeVisible(spectrumDisplay);
     setSize(1180, 680);

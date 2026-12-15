@@ -178,6 +178,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
 - Pass: renders; curve shape numerically validated already in T010/T011.
 
 ### T018 - Interaction: create/drag bands
+**Status: COMPLETE**
+
 - Deliverable: double-click create, drag freq/gain, wheel Q, shift fine,
   right-click shape menu, delete. Hit-testing on blobs.
 - Verify: structural tests where possible; human check in DAW/standalone.

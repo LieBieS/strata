@@ -2,6 +2,7 @@
 
 #include "engine/BandModel.h"
 #include "dsp/filters/TPTFilter.h"
+#include "dsp/filters/AnalyticFilterResponse.h"
 #include "dsp/filters/TPTShapeFilter.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
 #include "ui/display/SpectrumDisplayComponent.h"
@@ -382,29 +383,6 @@ double measureFilterMagnitude(FilterType& filter, double frequencyHz)
            / static_cast<double>(measuredSamples);
 }
 
-double analyticBellMagnitude(double frequencyHz,
-                             double centreFrequencyHz,
-                             double q,
-                             double gainDb)
-{
-    constexpr double pi = juce::MathConstants<double>::pi;
-    const auto frequencyRatio = std::tan(pi * frequencyHz / sampleRate)
-                                / std::tan(pi * centreFrequencyHz / sampleRate);
-    const auto centreGain = std::pow(10.0, gainDb / 20.0);
-    const auto realDenominator = 1.0 - frequencyRatio * frequencyRatio;
-    const auto imaginaryDenominator = frequencyRatio / q;
-    const auto denominatorMagnitudeSquared = realDenominator * realDenominator
-                                             + imaginaryDenominator * imaginaryDenominator;
-    const auto bandReal = imaginaryDenominator * imaginaryDenominator
-                          / denominatorMagnitudeSquared;
-    const auto bandImaginary = imaginaryDenominator * realDenominator
-                               / denominatorMagnitudeSquared;
-    const auto responseReal = 1.0 + (centreGain - 1.0) * bandReal;
-    const auto responseImaginary = -(centreGain - 1.0) * bandImaginary;
-
-    return std::sqrt(responseReal * responseReal + responseImaginary * responseImaginary);
-}
-
 bool testTptBell()
 {
     struct Case
@@ -436,10 +414,11 @@ bool testTptBell()
         for (const auto frequencyHz : testFrequencies)
         {
             const auto measured = measureFilterMagnitude(filter, frequencyHz);
-            const auto expected = analyticBellMagnitude(frequencyHz,
-                                                        testCase.centreFrequencyHz,
-                                                        testCase.q,
-                                                        testCase.gainDb);
+            const auto expected = strata::analyticBellMagnitude(frequencyHz,
+                                                                 testCase.centreFrequencyHz,
+                                                                 testCase.q,
+                                                                 testCase.gainDb,
+                                                                 sampleRate);
             const auto errorDb = std::abs(juce::Decibels::gainToDecibels(measured)
                                           - juce::Decibels::gainToDecibels(expected));
 
@@ -457,94 +436,6 @@ bool testTptBell()
     return true;
 }
 
-
-std::complex<double> svfLow(double ratio, double q)
-{
-    return 1.0 / std::complex<double>(1.0 - ratio * ratio, ratio / q);
-}
-
-std::complex<double> svfBand(double ratio, double q)
-{
-    return std::complex<double>(0.0, ratio) / std::complex<double>(1.0 - ratio * ratio, ratio / q);
-}
-
-std::complex<double> svfHigh(double ratio, double q)
-{
-    return std::complex<double>(-ratio * ratio, 0.0) / std::complex<double>(1.0 - ratio * ratio, ratio / q);
-}
-
-double warpedFrequencyRatio(double frequencyHz, double centreFrequencyHz)
-{
-    constexpr double pi = juce::MathConstants<double>::pi;
-    return std::tan(pi * frequencyHz / sampleRate)
-           / std::tan(pi * centreFrequencyHz / sampleRate);
-}
-
-int orderFromSlope(double slopeDbPerOctave)
-{
-    return juce::jlimit(1, 8, static_cast<int>(std::lround(slopeDbPerOctave / 6.0)));
-}
-
-double analyticShapeMagnitude(strata::TPTShape shape,
-                              double frequencyHz,
-                              double centreFrequencyHz,
-                              double q,
-                              double gainDb,
-                              double slopeDbPerOctave)
-{
-    const auto ratio = warpedFrequencyRatio(frequencyHz, centreFrequencyHz);
-    const auto centreGain = std::pow(10.0, gainDb / 20.0);
-    std::complex<double> response;
-
-    switch (shape)
-    {
-        case strata::TPTShape::lowShelf:
-            response = svfHigh(ratio, q)
-                       + (std::sqrt(centreGain) / q) * svfBand(ratio, q)
-                       + centreGain * svfLow(ratio, q);
-            break;
-
-        case strata::TPTShape::highShelf:
-            response = centreGain * svfHigh(ratio, q)
-                       + (std::sqrt(centreGain) / q) * svfBand(ratio, q)
-                       + svfLow(ratio, q);
-            break;
-
-        case strata::TPTShape::lowCut:
-        {
-            const auto order = orderFromSlope(slopeDbPerOctave);
-            return 1.0 / std::sqrt(1.0 + std::pow(ratio, 2 * order));
-        }
-
-        case strata::TPTShape::highCut:
-        {
-            const auto order = orderFromSlope(slopeDbPerOctave);
-            return std::pow(ratio, order) / std::sqrt(1.0 + std::pow(ratio, 2 * order));
-        }
-
-        case strata::TPTShape::notch:
-            response = svfHigh(ratio, q) + svfLow(ratio, q);
-            break;
-
-        case strata::TPTShape::tilt:
-        {
-            const auto tiltGain = std::pow(10.0, gainDb / 40.0);
-            const auto low = 1.0 / std::complex<double>(1.0, ratio);
-            const auto high = std::complex<double>(0.0, ratio) / std::complex<double>(1.0, ratio);
-            response = tiltGain * low + (1.0 / tiltGain) * high;
-            break;
-        }
-
-        case strata::TPTShape::bandPass:
-            response = svfBand(ratio, q) / q;
-            break;
-
-        case strata::TPTShape::bell:
-            return analyticBellMagnitude(frequencyHz, centreFrequencyHz, q, gainDb);
-    }
-
-    return std::abs(response);
-}
 
 bool testTptShapes()
 {
@@ -588,12 +479,13 @@ bool testTptShapes()
         for (const auto frequencyHz : testFrequencies)
         {
             const auto measured = measureFilterMagnitude(filter, frequencyHz);
-            const auto expected = analyticShapeMagnitude(testCase.shape,
-                                                         frequencyHz,
-                                                         testCase.centreFrequencyHz,
-                                                         testCase.q,
-                                                         testCase.gainDb,
-                                                         testCase.slopeDbPerOctave);
+            const auto expected = strata::analyticShapeMagnitude(testCase.shape,
+                                                                  frequencyHz,
+                                                                  testCase.centreFrequencyHz,
+                                                                  testCase.q,
+                                                                  testCase.gainDb,
+                                                                  testCase.slopeDbPerOctave,
+                                                                  sampleRate);
             const auto errorDb = std::abs(juce::Decibels::gainToDecibels(measured)
                                           - juce::Decibels::gainToDecibels(expected));
 
@@ -606,6 +498,28 @@ bool testTptShapes()
                 return false;
             }
         }
+    }
+
+    strata::TPTShapeFilter lowCut;
+    lowCut.prepare(sampleRate);
+    lowCut.setParameters(strata::TPTShape::lowCut, 1000.0f, 0.7071f, 0.0f, 24);
+
+    if (juce::Decibels::gainToDecibels(measureFilterMagnitude(lowCut, 20.0)) > -40.0
+        || std::abs(juce::Decibels::gainToDecibels(measureFilterMagnitude(lowCut, 20000.0))) > 0.2)
+    {
+        std::fprintf(stderr, "tpt-shapes: low cut does not attenuate low frequencies\n");
+        return false;
+    }
+
+    strata::TPTShapeFilter highCut;
+    highCut.prepare(sampleRate);
+    highCut.setParameters(strata::TPTShape::highCut, 1000.0f, 0.7071f, 0.0f, 24);
+
+    if (std::abs(juce::Decibels::gainToDecibels(measureFilterMagnitude(highCut, 20.0))) > 0.2
+        || juce::Decibels::gainToDecibels(measureFilterMagnitude(highCut, 20000.0)) > -40.0)
+    {
+        std::fprintf(stderr, "tpt-shapes: high cut does not attenuate high frequencies\n");
+        return false;
     }
 
     return true;
@@ -712,6 +626,58 @@ bool testOneBandEq()
         return false;
     }
 
+    return true;
+}
+
+
+bool testProcessorShapes()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "processor-shapes: failed to create processor\n");
+        return false;
+    }
+
+    auto* controller = dynamic_cast<strata::BandInteractionController*>(processor.get());
+
+    if (controller == nullptr)
+    {
+        std::fprintf(stderr, "processor-shapes: processor does not expose interaction controller\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+    controller->setBandShape(0, strata::TPTShape::highShelf);
+    controller->setBandFrequency(0, 2000.0f);
+    controller->setBandQ(0, 0.8f);
+    controller->setBandGain(0, 6.0f);
+
+    for (const auto frequencyHz : { 20.0, 10000.0 })
+    {
+        const auto measured = measureProcessorMagnitude(*processor, frequencyHz);
+        const auto expected = strata::analyticShapeMagnitude(strata::TPTShape::highShelf,
+                                                             frequencyHz,
+                                                             2000.0,
+                                                             0.8,
+                                                             6.0,
+                                                             12.0,
+                                                             sampleRate);
+        const auto errorDb = std::abs(juce::Decibels::gainToDecibels(measured)
+                                      - juce::Decibels::gainToDecibels(expected));
+
+        if (errorDb > 0.15)
+        {
+            std::fprintf(stderr,
+                         "processor-shapes: f=%.1f expected %.6f measured %.6f error %.5f dB\n",
+                         frequencyHz, expected, measured, errorDb);
+            processor->releaseResources();
+            return false;
+        }
+    }
+
+    processor->releaseResources();
     return true;
 }
 
@@ -1003,6 +969,103 @@ bool testDisplaySmoke()
     return true;
 }
 
+
+
+bool testInteractionModel()
+{
+    const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "interaction: failed to create processor\n");
+        return false;
+    }
+
+    auto* controller = dynamic_cast<strata::BandInteractionController*>(processor.get());
+    auto* provider = dynamic_cast<strata::BandVisualStateProvider*>(processor.get());
+    auto* analyserProvider = dynamic_cast<strata::SpectrumAnalyserProvider*>(processor.get());
+
+    if (controller == nullptr || provider == nullptr || analyserProvider == nullptr)
+    {
+        std::fprintf(stderr, "interaction: processor does not expose UI interfaces\n");
+        return false;
+    }
+
+    const auto created = controller->createPointBand(2000.0f, -3.0f);
+
+    if (created < 0)
+    {
+        std::fprintf(stderr, "interaction: failed to create point band\n");
+        return false;
+    }
+
+    auto state = provider->getVisualBandState(created);
+
+    if (! state.active
+        || std::abs(state.frequencyHz - 2000.0f) > 0.5f
+        || std::abs(state.gainDb + 3.0f) > 0.01f)
+    {
+        std::fprintf(stderr,
+                     "interaction: created state active=%d frequency=%.3f gain=%.3f\n",
+                     state.active, state.frequencyHz, state.gainDb);
+        return false;
+    }
+
+    controller->setBandFrequency(created, 1500.0f);
+    controller->setBandGain(created, 4.0f);
+    controller->setBandQ(created, 2.5f);
+    controller->setBandShape(created, strata::TPTShape::highShelf);
+    controller->setBandSlope(created, 24);
+    controller->setBandDynamicRange(created, -6.0f);
+    state = provider->getVisualBandState(created);
+
+    if (std::abs(state.frequencyHz - 1500.0f) > 0.5f
+        || std::abs(state.gainDb - 4.0f) > 0.01f
+        || std::abs(state.q - 2.5f) > 0.01f
+        || state.shape != strata::TPTShape::highShelf
+        || state.slopeDbPerOctave != 24
+        || std::abs(state.dynamicRangeDb + 6.0f) > 0.01f)
+    {
+        std::fprintf(stderr,
+                     "interaction: edited state f=%.3f g=%.3f q=%.3f shape=%d slope=%d range=%.3f\n",
+                     state.frequencyHz, state.gainDb, state.q, static_cast<int>(state.shape),
+                     state.slopeDbPerOctave, state.dynamicRangeDb);
+        return false;
+    }
+
+    analyserProvider->getSpectrumAnalyser().prepare(sampleRate);
+    strata::SpectrumDisplayComponent display(analyserProvider->getSpectrumAnalyser(), *provider, controller);
+    display.setSize(1100, 600);
+    const auto plotBounds = display.getPlotBounds();
+    const auto bandCentre = juce::Point<float>(
+        strata::SpectrumDisplayComponent::frequencyToX(1500.0f, plotBounds),
+        strata::SpectrumDisplayComponent::decibelsToY(4.0f, plotBounds));
+
+    if (display.hitTestBand(bandCentre) != created)
+    {
+        std::fprintf(stderr, "interaction: blob hit test missed created band\n");
+        return false;
+    }
+
+    if (display.hitTestBand(plotBounds.getBottomRight() - juce::Point<float>(2.0f, 2.0f)) != -1)
+    {
+        std::fprintf(stderr, "interaction: empty display hit a band\n");
+        return false;
+    }
+
+    controller->deleteBand(created);
+    state = provider->getVisualBandState(created);
+
+    if (state.active)
+    {
+        std::fprintf(stderr, "interaction: deleted band remained active\n");
+        return false;
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -1016,9 +1079,11 @@ constexpr TestCase testCases[] = {
     { "tpt-bell", testTptBell },
     { "tpt-shapes", testTptShapes },
     { "one-band-eq", testOneBandEq },
+    { "processor-shapes", testProcessorShapes },
     { "zipper", testZipper },
     { "analyser", testAnalyser },
     { "display-smoke", testDisplaySmoke },
+    { "interaction", testInteractionModel },
 };
 }
 

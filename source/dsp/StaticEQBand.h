@@ -1,6 +1,6 @@
 #pragma once
 
-#include "filters/TPTFilter.h"
+#include "filters/TPTShapeFilter.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -15,23 +15,39 @@ public:
 
     void prepare(double sampleRate, double smoothingSeconds) noexcept
     {
-        coefficients.prepare(sampleRate);
         frequencySmoothed.reset(sampleRate, smoothingSeconds);
         qSmoothed.reset(sampleRate, smoothingSeconds);
         gainSmoothed.reset(sampleRate, smoothingSeconds);
+
+        for (auto& filter : filters)
+            filter.prepare(sampleRate);
+
         resetStates();
     }
 
-    void setCurrentAndTargetValues(float frequencyHz, float q, float gainDb) noexcept
+    void setCurrentAndTargetValues(TPTShape shape,
+                                   float frequencyHz,
+                                   float q,
+                                   float gainDb,
+                                   int slopeDbPerOctave) noexcept
     {
+        currentShape = shape;
+        currentSlopeDbPerOctave = slopeDbPerOctave;
         frequencySmoothed.setCurrentAndTargetValue(frequencyHz);
         qSmoothed.setCurrentAndTargetValue(q);
         gainSmoothed.setCurrentAndTargetValue(gainDb);
-        coefficients.setParameters(frequencyHz, q, gainDb);
+        updateFilters(frequencyHz, q, gainDb);
     }
 
-    void setTargetValues(float frequencyHz, float q, float gainDb) noexcept
+    void setTargetValues(TPTShape shape,
+                         float frequencyHz,
+                         float q,
+                         float gainDb,
+                         int slopeDbPerOctave) noexcept
     {
+        currentShape = shape;
+        currentSlopeDbPerOctave = slopeDbPerOctave;
+
         if (! requiresProcessing())
         {
             frequencySmoothed.setCurrentAndTargetValue(frequencyHz);
@@ -48,7 +64,8 @@ public:
 
     bool requiresProcessing() const noexcept
     {
-        return gainSmoothed.isSmoothing()
+        return shapeIsNonUnity(currentShape)
+               || gainSmoothed.isSmoothing()
                || ! juce::approximatelyEqual(gainSmoothed.getTargetValue(), 0.0f);
     }
 
@@ -105,58 +122,75 @@ public:
         {
             for (int sample = 0; sample < numSamples; ++sample)
             {
-                coefficients.setParameters(frequencySmoothed.getNextValue(),
-                                           qSmoothed.getNextValue(),
-                                           gainSmoothed.getNextValue());
+                const auto frequencyHz = frequencySmoothed.getNextValue();
+                const auto q = qSmoothed.getNextValue();
+                const auto gainDb = gainSmoothed.getNextValue();
 
                 for (int channel = 0; channel < numChannels; ++channel)
                 {
+                    auto& filter = filters[static_cast<std::size_t>(channel)];
+                    filter.setParameters(currentShape, frequencyHz, q, gainDb, currentSlopeDbPerOctave);
                     auto* samples = buffer.getWritePointer(channel);
-                    samples[sample] = coefficients.processSample(samples[sample],
-                                                                 states[static_cast<std::size_t>(channel)]);
+                    samples[sample] = filter.processSample(samples[sample]);
                 }
             }
 
             return;
         }
 
-        coefficients.setParameters(frequencySmoothed.getTargetValue(),
-                                   qSmoothed.getTargetValue(),
-                                   gainSmoothed.getTargetValue());
+        const auto frequencyHz = frequencySmoothed.getTargetValue();
+        const auto q = qSmoothed.getTargetValue();
+        const auto gainDb = gainSmoothed.getTargetValue();
 
         for (int channel = 0; channel < numChannels; ++channel)
         {
+            auto& filter = filters[static_cast<std::size_t>(channel)];
+            filter.setParameters(currentShape, frequencyHz, q, gainDb, currentSlopeDbPerOctave);
             auto* samples = buffer.getWritePointer(channel);
-            auto& state = states[static_cast<std::size_t>(channel)];
 
             for (int sample = 0; sample < numSamples; ++sample)
-                samples[sample] = coefficients.processSample(samples[sample], state);
+                samples[sample] = filter.processSample(samples[sample]);
         }
     }
 
     void resetStates() noexcept
     {
-        for (auto& state : states)
-            state.reset();
+        for (auto& filter : filters)
+            filter.reset();
 
         statesAreClean = true;
     }
 
 private:
+    static bool shapeIsNonUnity(TPTShape shape) noexcept
+    {
+        return shape == TPTShape::lowCut
+               || shape == TPTShape::highCut
+               || shape == TPTShape::notch
+               || shape == TPTShape::bandPass;
+    }
+
+    void updateFilters(float frequencyHz, float q, float gainDb) noexcept
+    {
+        for (auto& filter : filters)
+            filter.setParameters(currentShape, frequencyHz, q, gainDb, currentSlopeDbPerOctave);
+    }
+
     void snapToTargets() noexcept
     {
         frequencySmoothed.setCurrentAndTargetValue(frequencySmoothed.getTargetValue());
         qSmoothed.setCurrentAndTargetValue(qSmoothed.getTargetValue());
         gainSmoothed.setCurrentAndTargetValue(gainSmoothed.getTargetValue());
-        coefficients.setParameters(frequencySmoothed.getTargetValue(),
-                                   qSmoothed.getTargetValue(),
-                                   gainSmoothed.getTargetValue());
+        updateFilters(frequencySmoothed.getTargetValue(),
+                      qSmoothed.getTargetValue(),
+                      gainSmoothed.getTargetValue());
     }
 
     bool wasInactive = false;
     bool statesAreClean = true;
-    TPTBellCoefficients coefficients;
-    std::array<TPTBellState, maximumChannels> states;
+    TPTShape currentShape = TPTShape::bell;
+    int currentSlopeDbPerOctave = 12;
+    std::array<TPTShapeFilter, maximumChannels> filters;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> frequencySmoothed { 1000.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> qSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> gainSmoothed { 0.0f };
