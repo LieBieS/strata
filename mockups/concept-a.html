@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Strata - Concept A "Meridian"</title>
+<style>
+  body { margin: 0; background: #16181c; font-family: 'Segoe UI', 'Helvetica Neue', sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; }
+  .plugin { width: 1100px; height: 650px; background: #1b1e24; border-radius: 8px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.6); display: flex; flex-direction: column; }
+  .header { height: 42px; display: flex; align-items: center; padding: 0 16px; gap: 14px; color: #8a919e; font-size: 12px; border-bottom: 1px solid #23262d; background: #1e2128;}
+  .logo { color: #dfe3ea; font-weight: 600; letter-spacing: 3px; font-size: 13px; }
+  .logo span { color: #4da3ff; }
+  .hbtn { padding: 4px 10px; background: #262a32; border-radius: 4px; color: #9aa2ae; }
+  .hspacer { flex: 1; }
+  .display-wrap { flex: 1; position: relative; }
+  canvas#display { width: 100%; height: 100%; display: block; }
+  .strip { height: 108px; border-top: 1px solid #23262d; background: #1e2128; display: flex; align-items: center; padding: 0 18px; gap: 0; color: #8a919e; font-size: 11px; }
+  .knobgroup { display: flex; flex-direction: column; align-items: center; margin: 0 9px; }
+  .knob { width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #2c313a, #1f232b); border: 1px solid #33394769; position: relative; }
+  .knob .ind { position: absolute; left: 50%; top: 4px; width: 2px; height: 12px; background: #4da3ff; transform-origin: 1px 18px; border-radius: 1px;}
+  .klabel { margin-top: 5px; color: #6a7280; text-transform: uppercase; letter-spacing: 1px; font-size: 9px;}
+  .kval { color: #c8cdd6; font-size: 10px; margin-top: 2px;}
+  .strip-sep { width: 1px; height: 70px; background: #262b33; margin: 0 12px; }
+  .strip-title { color: #565e6b; font-size: 9px; letter-spacing: 2px; text-transform: uppercase; margin-right: 10px;}
+  .pill { background: #262a32; border-radius: 10px; padding: 3px 10px; font-size: 10px; color: #aab1bd; margin-left: 6px;}
+  .pill.on { background: #2d4a6b; color: #fff; }
+  .bottombar { height: 40px; display: flex; align-items: center; padding: 0 16px; gap: 10px; color: #79818e; font-size: 11px; background: #1a1d23; border-top: 1px solid #23262d;}
+  .bbtn { padding: 4px 12px; background: #242832; border-radius: 4px; color: #a7aeba;}
+  .bbtn.active { background: #2d4a6b; color: #cfe6ff; }
+  .bspacer { flex: 1;}
+  .latency { color: #565e6b; font-size: 10px;}
+</style>
+</head>
+<body>
+<div class="plugin">
+  <div class="header">
+    <div class="logo">STRA<span>TA</span></div>
+    <div class="hbtn">Init</div><div class="hbtn">Save</div>
+    <div style="color:#565e6b">|</div>
+    <div class="hbtn">A</div><div class="hbtn" style="opacity:0.5">B</div>
+    <div class="hbtn">&#x21B6;</div><div class="hbtn">&#x21B7;</div>
+    <div class="hspacer"></div>
+    <div class="hbtn">Vocal thickener</div>
+    <div class="hbtn">&#9881;</div>
+  </div>
+  <div class="display-wrap"><canvas id="display"></canvas></div>
+  <div class="strip">
+    <div class="strip-title">Band 3 &middot; Bell</div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(-40deg)"></div></div><div class="klabel">Freq</div><div class="kval">2.41 kHz</div></div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(20deg)"></div></div><div class="klabel">Gain</div><div class="kval">-3.2 dB</div></div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(55deg)"></div></div><div class="klabel">Q</div><div class="kval">2.10</div></div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(0deg)"></div></div><div class="klabel">Dyn range</div><div class="kval">-6 dB</div></div>
+    <div class="strip-sep"></div>
+    <div class="strip-title">Dynamics</div>
+    <div class="pill on">DynEQ</div><div class="pill">Full</div>
+    <div class="knobgroup" style="margin-left:14px"><div class="knob"><div class="ind" style="transform: rotate(10deg)"></div></div><div class="klabel">Thresh</div><div class="kval">-28 dB</div></div>
+    <div class="strip-sep"></div>
+    <div class="strip-title">Saturation</div>
+    <div class="pill">Off</div>
+    <div class="strip-sep"></div>
+    <div class="strip-title">Routing</div>
+    <div class="pill on">Stereo</div><div class="pill">Mid</div><div class="pill">Side</div>
+  </div>
+  <div class="bottombar">
+    <div class="bbtn active">Min Phase</div><div class="bbtn">Linear Phase</div>
+    <div style="color:#565e6b">|</div>
+    <div class="bbtn">L/R</div><div class="bbtn">M/S</div>
+    <div class="bspacer"></div>
+    <span>in</span><div class="bbtn">0.0 dB</div>
+    <span>out</span><div class="bbtn">0.0 dB</div>
+    <div class="bbtn">dry/wet 100%</div>
+    <div class="bspacer"></div>
+    <span class="latency">latency 0 smp &middot; CPU 3%</span>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('display');
+const ctx = cv.getContext('2d');
+function draw() {
+  const w = cv.width = cv.clientWidth * 2, h = cv.height = cv.clientHeight * 2;
+  ctx.scale(1,1);
+  ctx.clearRect(0,0,w,h);
+  const padL = 40, padR = 20, padT = 24, padB = 40;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const fmin = 20, fmax = 40000;
+  const xOf = f => padL + plotW * Math.log(f/fmin) / Math.log(fmax/fmin);
+  const dbMax = 12;
+  const yOf = db => padT + plotH/2 - (db/dbMax)*(plotH/2);
+
+  // grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.045)'; ctx.lineWidth = 1;
+  [20,50,100,200,500,1000,2000,5000,10000,20000].forEach(f=>{
+    ctx.beginPath(); ctx.moveTo(xOf(f), padT); ctx.lineTo(xOf(f), padT+plotH); ctx.stroke();
+  });
+  [-12,-6,0,6,12].forEach(db=>{
+    ctx.beginPath(); ctx.moveTo(padL, yOf(db)); ctx.lineTo(padL+plotW, yOf(db)); ctx.stroke();
+  });
+  // labels
+  ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.font = '16px sans-serif'; ctx.textAlign='center';
+  [[100,'100'],[1000,'1k'],[10000,'10k']].forEach(([f,t])=>ctx.fillText(t, xOf(f), padT+plotH+28));
+
+  // spectrum analyser
+  ctx.beginPath();
+  const seedRand = (i)=>{ const x = Math.sin(i*127.1)*43758.5; return x - Math.floor(x); };
+  for (let i = 0; i <= 300; i++) {
+    const f = fmin * Math.pow(fmax/fmin, i/300);
+    const base = 6 - 14*Math.log10(f/20)/Math.log10(fmax/20);
+    const wob = Math.sin(i*0.4)*2 + Math.sin(i*0.13)*3 + seedRand(i)*2.5;
+    let db = base + wob;
+    if (f < 60) db += (60-f)*0.15;
+    const x = xOf(f), y = yOf(Math.max(-12, Math.min(12, db+4)));
+    i === 0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  }
+  ctx.lineTo(padL+plotW, padT+plotH); ctx.lineTo(padL, padT+plotH); ctx.closePath();
+  const grad = ctx.createLinearGradient(0,padT,0,padT+plotH);
+  grad.addColorStop(0,'rgba(80,110,150,0.28)'); grad.addColorStop(1,'rgba(80,110,150,0.05)');
+  ctx.fillStyle = grad; ctx.fill();
+
+  // EQ bands: static curves (bells/shelves) - concept A: thin precise lines
+  function bell(f, g, q, fIn) {
+    const d = Math.log(fIn/f)/Math.LN10;
+    const width = 0.9/q*0.5;
+    return g * Math.exp(-d*d/(2*width*width));
+  }
+  function shelf(f, g, dir, fIn) {
+    const t = 1/(1+Math.exp(-Math.log(fIn/f)*(dir*8)));
+    return g*t;
+  }
+  const bands = [
+    {type:'shelf', f:110, g:2.5, dir:-1, col:'#ffc466', blobDb:2.5, n:1},
+    {type:'bell', f:310, g:-2.0, q:1.6, col:'#ff8a7a', blobDb:-2.0, n:2},
+    {type:'bell', f:2400, g:-3.2, q:2.1, col:'#7ec8ff', blobDb:-3.2, n:3, dynamic:-6, live:-7.2},
+    {type:'bell', f:5300, g:1.8, q:1.2, col:'#9fe8a9', blobDb:1.8, n:4},
+    {type:'shelf', f:9000, g:3.0, dir:1, col:'#d9a6ff', blobDb:3.0, n:5},
+  ];
+  // composite curve (white thin)
+  function totalGain(fIn) {
+    let t = 0;
+    for (const b of bands) {
+      if (b.type==='bell') t += bell(b.f,b.g,b.q,fIn);
+      else t += shelf(b.f,b.g,b.dir,fIn);
+    }
+    return t;
+  }
+  // per-band curves
+  for (const b of bands) {
+    ctx.beginPath();
+    for (let i = 0; i <= 400; i++) {
+      const f = fmin*Math.pow(fmax/fmin, i/400);
+      let g = b.type==='bell' ? bell(b.f,b.g,b.q,f) : shelf(b.f,b.g,b.dir,f);
+      const x = xOf(f), y = yOf(g);
+      i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+    }
+    ctx.strokeStyle = b.col + 'aa'; ctx.lineWidth = 2.5; ctx.stroke();
+    // fill under curve
+    ctx.lineTo(padL+plotW, yOf(0)); ctx.lineTo(padL, yOf(0)); ctx.closePath();
+    ctx.fillStyle = b.col + '14'; ctx.fill();
+
+    // dynamic live curve: thicker brighter line at live gain
+    if (b.dynamic) {
+      ctx.beginPath();
+      for (let i = 0; i <= 400; i++) {
+        const f = fmin*Math.pow(fmax/fmin, i/400);
+        const g = bell(b.f, b.live, b.q, f);
+        const x = xOf(f), y = yOf(g);
+        i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+      }
+      ctx.strokeStyle = b.col; ctx.lineWidth = 4.5; ctx.stroke();
+      // GR fill between static and live
+      ctx.beginPath();
+      for (let i = 0; i <= 400; i++) {
+        const f = fmin*Math.pow(fmax/fmin, i/400);
+        const x = xOf(f), y = yOf(bell(b.f,b.g,b.q,f));
+        i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+      }
+      for (let i = 400; i >= 0; i--) {
+        const f = fmin*Math.pow(fmax/fmin, i/400);
+        ctx.lineTo(xOf(f), yOf(bell(b.f,b.live,b.q,f)));
+      }
+      ctx.closePath();
+      ctx.fillStyle = b.col + '44'; ctx.fill();
+    }
+    // blob
+    const bx = xOf(b.f), by = yOf(b.blobDb);
+    ctx.beginPath(); ctx.arc(bx, by, 17, 0, 7);
+    ctx.fillStyle = '#20242c'; ctx.fill();
+    ctx.strokeStyle = b.col; ctx.lineWidth = b.n===3?4:2.5; ctx.stroke();
+    if (b.dynamic) { // pulsing ring for dynamic
+      ctx.beginPath(); ctx.arc(bx, by, 23, 0, 7);
+      ctx.strokeStyle = b.col + '55'; ctx.lineWidth = 2; ctx.stroke();
+    }
+    ctx.fillStyle = '#e8ecf2'; ctx.font = 'bold 17px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(b.n, bx, by+1);
+    ctx.textBaseline='alphabetic';
+  }
+  // composite
+  ctx.beginPath();
+  for (let i = 0; i <= 500; i++) {
+    const f = fmin*Math.pow(fmax/fmin, i/500);
+    const x = xOf(f), y = yOf(totalGain(f));
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2; ctx.stroke();
+  // db scale labels
+  ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.font='14px sans-serif'; ctx.textAlign='left';
+  [-12,-6,0,6,12].forEach(db=>ctx.fillText((db>0?'+':'')+db, 6, yOf(db)+5));
+}
+draw();
+</script>
+</body>
+</html>

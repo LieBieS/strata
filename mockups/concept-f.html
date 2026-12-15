@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Strata - Concept F "Unified"</title>
+<style>
+  body { margin: 0; background: #101318; font-family: 'Segoe UI', 'Helvetica Neue', sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; }
+  .plugin { width: 1180px; height: 680px; background: #131820; border-radius: 8px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.65); display: flex; flex-direction: column; }
+  .header { height: 42px; display: flex; align-items: center; padding: 0 16px; gap: 12px; color: #8593a5; font-size: 12px; border-bottom: 1px solid #1d242e; background: #161c25;}
+  .logo { color: #dde8f2; font-weight: 600; letter-spacing: 4px; font-size: 13px; }
+  .logo span { color: #38e0c8; }
+  .hbtn { padding: 4px 10px; background: #1f2733; border-radius: 10px; color: #97a5b8; }
+  .hspacer { flex: 1; }
+  .display-wrap { flex: 1; position: relative; }
+  canvas#display { width: 100%; height: 100%; display: block; }
+  .legend { position: absolute; top: 10px; right: 14px; font-size: 9px; color: #4d5a6b; text-align: right; line-height: 1.7; letter-spacing: 1px; text-transform: uppercase;}
+  .legend b { color: #8593a5; font-weight: 600;}
+  .strip { height: 120px; border-top: 1px solid #1d242e; background: #161c25; display: flex; align-items: center; padding: 0 12px; color: #8593a5; font-size: 11px; }
+  .knobgroup { display: flex; flex-direction: column; align-items: center; margin: 0 4px; }
+  .knob { width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #242e3c, #171e29); border: 1px solid #2c3849; position: relative; }
+  .knob .ind { position: absolute; left: 50%; top: 4px; width: 2px; height: 11px; background: #38e0c8; transform-origin: 1px 13px; border-radius: 1px;}
+  .klabel { margin-top: 5px; color: #5d6b7d; text-transform: uppercase; letter-spacing: 1px; font-size: 9px;}
+  .kval { color: #c2d0de; font-size: 10px; margin-top: 2px;}
+  .strip-sep { width: 1px; height: 70px; background: #1f2733; margin: 0 7px; }
+  .strip-title { color: #4d5a6b; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; margin-right: 5px;}
+  .grmeter { width: 10px; height: 72px; background: #1a212c; border-radius: 2px; position: relative; overflow: hidden; margin: 0 8px;}
+  .grmeter .fill { position: absolute; top: 0; left: 0; right: 0; height: 52%; background: linear-gradient(#5cf0db, #38e0c8); }
+  .pill { background: #1f2733; border-radius: 10px; padding: 3px 7px; font-size: 9px; color: #a3b2c4; margin-left: 3px;}
+  .pill.on { background: #1d4a44; color: #8ff5e4; }
+  .bottombar { height: 40px; display: flex; align-items: center; padding: 0 16px; gap: 10px; font-size: 11px; background: #11161d; border-top: 1px solid #1d242e; color: #718093;}
+  .bbtn { padding: 4px 12px; background: #1a212c; border-radius: 10px; color: #9fadc0;}
+  .bbtn.active { background: #1d4a44; color: #8ff5e4; }
+  .bspacer { flex: 1;}
+  .latency { color: #4d5a6b; font-size: 10px;}
+</style>
+</head>
+<body>
+<div class="plugin">
+  <div class="header">
+    <div class="logo">STRA<span>TA</span></div>
+    <div class="hbtn">Mix bus polish</div>
+    <div style="color:#3d4757">|</div>
+    <div class="hbtn">A</div><div class="hbtn" style="opacity:0.5">B</div>
+    <div class="hbtn">&#x21B6;</div><div class="hbtn">&#x21B7;</div>
+    <div class="hspacer"></div>
+    <div class="hbtn">presets</div>
+    <div class="hbtn">&#9881;</div>
+  </div>
+  <div class="display-wrap">
+    <canvas id="display"></canvas>
+    <div class="legend">
+      <b>1 2 5</b> region bands &middot; strata<br>
+      <b>3 4</b> point EQ bands &middot; lines
+    </div>
+  </div>
+  <div class="strip">
+    <div class="strip-title">Band 2 &middot; Region<br><span style="letter-spacing:0;text-transform:none;color:#5d6b7d">130 Hz - 1.8 kHz &middot; full dyn</span></div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(-20deg)"></div></div><div class="klabel">Thresh</div><div class="kval">-26 dB</div></div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(25deg)"></div></div><div class="klabel">Ratio</div><div class="kval">2:1</div></div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(5deg)"></div></div><div class="klabel">Attack</div><div class="kval">15 ms</div></div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(20deg)"></div></div><div class="klabel">Release</div><div class="kval">auto</div></div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(40deg)"></div></div><div class="klabel">Knee</div><div class="kval">9 dB</div></div>
+    <div class="grmeter"><div class="fill"></div></div>
+    <div style="font-size:10px;color:#5d6b7d">-5.2 dB<br>GR</div>
+    <div class="strip-sep"></div>
+    <div class="strip-title">Static</div>
+    <div class="knobgroup"><div class="knob"><div class="ind" style="transform: rotate(18deg)"></div></div><div class="klabel">Gain</div><div class="kval">+0.8 dB</div></div>
+    <div class="strip-sep"></div>
+    <div class="strip-title">Saturate</div>
+    <div class="pill on">Tube</div><div class="pill">Tape</div><div class="pill">Clean</div>
+    <div class="knobgroup" style="margin-left:5px"><div class="knob"><div class="ind" style="transform: rotate(28deg)"></div></div><div class="klabel">Drive</div><div class="kval">22%</div></div>
+    <div class="strip-sep"></div>
+    <div class="strip-title">Route</div>
+    <div class="pill on">Mid</div><div class="pill">St</div><div class="pill">Side</div>
+    <div class="knobgroup" style="margin-left:5px"><div class="knob"><div class="ind" style="transform: rotate(0deg)"></div></div><div class="klabel">Out</div><div class="kval">0.0 dB</div></div>
+  </div>
+  <div class="bottombar">
+    <div class="bbtn active">Min Phase</div><div class="bbtn">Linear Phase</div>
+    <div style="color:#3d4757">|</div>
+    <div class="bbtn">L/R</div><div class="bbtn active">M/S</div>
+    <div class="bspacer"></div>
+    <span>in</span><div class="bbtn">0.0 dB</div>
+    <span>out</span><div class="bbtn">-0.5 dB</div>
+    <div class="bbtn">dry/wet 100%</div>
+    <div class="bspacer"></div>
+    <span class="latency">latency 0 smp &middot; CPU 4%</span>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('display');
+const ctx = cv.getContext('2d');
+function draw() {
+  const w = cv.width = cv.clientWidth * 2, h = cv.height = cv.clientHeight * 2;
+  ctx.clearRect(0,0,w,h);
+  const padL = 40, padR = 20, padT = 24, padB = 40;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const fmin = 20, fmax = 40000;
+  const xOf = f => padL + plotW * Math.log(f/fmin) / Math.log(fmax/fmin);
+  const dbMax = 12;
+  const yOf = db => padT + plotH/2 - (db/dbMax)*(plotH/2);
+  const midY = yOf(0);
+
+  // grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)'; ctx.lineWidth = 1;
+  [20,50,100,200,500,1000,2000,5000,10000,20000].forEach(f=>{
+    ctx.beginPath(); ctx.moveTo(xOf(f), padT); ctx.lineTo(xOf(f), padT+plotH); ctx.stroke();
+  });
+  [-12,-6,0,6,12].forEach(db=>{
+    ctx.beginPath(); ctx.moveTo(padL, yOf(db)); ctx.lineTo(padL+plotW, yOf(db)); ctx.stroke();
+  });
+  ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.font = '16px sans-serif'; ctx.textAlign='center';
+  [[100,'100'],[1000,'1k'],[10000,'10k']].forEach(([f,t])=>ctx.fillText(t, xOf(f), padT+plotH+28));
+
+  // spectrum
+  const seedRand = (i)=>{ const x = Math.sin(i*127.1)*43758.5; return x - Math.floor(x); };
+  ctx.beginPath();
+  for (let i = 0; i <= 300; i++) {
+    const f = fmin * Math.pow(fmax/fmin, i/300);
+    const base = 6 - 12*Math.log10(f/20)/Math.log10(fmax/20);
+    const wob = Math.sin(i*0.38)*2 + Math.sin(i*0.12)*2.5 + seedRand(i)*2;
+    let db = base + wob;
+    if (f < 65) db += (65-f)*0.13;
+    const x = xOf(f), y = yOf(Math.max(-12, Math.min(12, db+4)));
+    i === 0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  }
+  ctx.lineTo(padL+plotW, padT+plotH); ctx.lineTo(padL, padT+plotH); ctx.closePath();
+  const grad = ctx.createLinearGradient(0,padT,0,padT+plotH);
+  grad.addColorStop(0,'rgba(70,160,180,0.20)'); grad.addColorStop(1,'rgba(70,160,180,0.03)');
+  ctx.fillStyle = grad; ctx.fill();
+
+  function bell(f, g, q, fIn) {
+    const d = Math.log(fIn/f)/Math.LN10;
+    const width = 0.9/q*0.5;
+    return g * Math.exp(-d*d/(2*width*width));
+  }
+  function plateau(lo, hi, g, fIn) {
+    const rise = 1/(1+Math.exp(-Math.log(fIn/lo)*10));
+    const fall = 1/(1+Math.exp(-Math.log(hi/fIn)*10));
+    return g * Math.min(rise, fall);
+  }
+  function trace(fn, steps) {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const f = fmin*Math.pow(fmax/fmin, i/steps);
+      pts.push([xOf(f), yOf(fn(f))]);
+    }
+    return pts;
+  }
+  function strokePts(pts, style, width, alpha) {
+    ctx.beginPath();
+    pts.forEach(([x,y],i)=> i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y));
+    ctx.strokeStyle = style; ctx.lineWidth = width;
+    if (alpha !== undefined) { ctx.globalAlpha = alpha; ctx.stroke(); ctx.globalAlpha = 1; }
+    else ctx.stroke();
+  }
+  function blob(x, y, col, n, selected) {
+    ctx.beginPath(); ctx.arc(x, y, 17, 0, 7);
+    ctx.fillStyle = '#141a23'; ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = selected ? 4 : 2.5; ctx.stroke();
+    ctx.fillStyle = '#eef4fa'; ctx.font = 'bold 17px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(n, x, y+1);
+    ctx.textBaseline='alphabetic';
+  }
+
+  // ============ REGION BANDS: strata rendering ============
+  // Band 1: low region, light compression. Band 2: mid region, heavy compression (selected).
+  // Band 5: high region, gentle compression.
+  const regions = [
+    {lo: 20, hi: 130, g: 1.2, live: 0.5, col: '#ff7a6e', n: 1, gr: 0.35},
+    {lo: 130, hi: 1800, g: 0.8, live: -1.8, col: '#38e0c8', n: 2, gr: 0.65, selected: true, sat: true, tag: 'MID'},
+    {lo: 5500, hi: 40000, g: 1.0, live: 0.4, col: '#a78bff', n: 5, gr: 0.3},
+  ];
+  for (const L of regions) {
+    const shapeAt = f => plateau(L.lo, L.hi, L.g, f);
+    const liveAt  = f => plateau(L.lo, L.hi, L.live, f);
+    // layered strata depth fills
+    for (let pass = 3; pass >= 1; pass--) {
+      const frac = pass/3;
+      ctx.beginPath();
+      const pts = trace(f => shapeAt(f)*frac, 300);
+      pts.forEach(([x,y],i)=> i===0 ? ctx.moveTo(x, midY) : ctx.lineTo(x, y));
+      for (let i = 300; i >= 0; i--) {
+        const f = fmin*Math.pow(fmax/fmin, i/300);
+        ctx.lineTo(xOf(f), midY);
+      }
+      ctx.closePath();
+      ctx.fillStyle = L.col + (pass===3 ? '2e' : pass===2 ? '1c' : '0e');
+      ctx.fill();
+    }
+    // compression shadow between static and live
+    ctx.beginPath();
+    trace(shapeAt, 300).forEach(([x,y],i)=> i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y));
+    trace(liveAt, 300).reverse().forEach(([x,y])=> ctx.lineTo(x,y));
+    ctx.closePath();
+    ctx.fillStyle = L.col + '55'; ctx.fill();
+    // static surface
+    strokePts(trace(shapeAt, 400), L.col, L.selected ? 4.5 : 3);
+    // live white line
+    strokePts(trace(liveAt, 400), '#ffffff', 2, 0.9);
+    // dashed crossover edges
+    ctx.strokeStyle = L.col + '99'; ctx.lineWidth = 2; ctx.setLineDash([6,6]);
+    if (L.lo > fmin*1.01) { ctx.beginPath(); ctx.moveTo(xOf(L.lo), padT); ctx.lineTo(xOf(L.lo), padT+plotH); ctx.stroke(); }
+    if (L.hi < fmax*0.99) { ctx.beginPath(); ctx.moveTo(xOf(L.hi), padT); ctx.lineTo(xOf(L.hi), padT+plotH); ctx.stroke(); }
+    ctx.setLineDash([]);
+    // blob
+    const cf = Math.sqrt(L.lo*Math.min(L.hi, 20000));
+    const bx = xOf(cf), by = yOf(shapeAt(cf));
+    blob(bx, by, L.col, L.n, L.selected);
+    if (L.sat) {
+      ctx.beginPath(); ctx.arc(bx+20, by+16, 4.5, 0, 7);
+      ctx.fillStyle = '#ff9d42'; ctx.fill();
+    }
+    if (L.tag) {
+      ctx.fillStyle = '#8ff5e4'; ctx.font = '11px sans-serif';
+      ctx.fillText(L.tag, bx, by - 30);
+    }
+    ctx.fillStyle = L.col; ctx.font = '12px sans-serif';
+    ctx.fillText('-' + (L.gr*8).toFixed(1), bx, by + 36);
+  }
+
+  // ============ POINT EQ BANDS: clean line rendering (A-style) ============
+  // Band 3: static narrow cut (resonance). Band 4: dynamic bell (dynEQ de-harsher).
+  const points = [
+    {f: 3400, g: -2.6, q: 3.0, col: '#ffc44d', n: 3},
+    {f: 7200, g: -1.5, q: 1.8, col: '#6ec1ff', n: 4, dynamic: true, live: -4.0},
+  ];
+  for (const b of points) {
+    const shapeAt = f => bell(b.f, b.g, b.q, f);
+    // thin line + faint fill
+    strokePts(trace(shapeAt, 400), b.col + 'cc', 2.5);
+    ctx.beginPath();
+    trace(shapeAt, 300).forEach(([x,y],i)=> i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y));
+    ctx.lineTo(padL+plotW, midY); ctx.lineTo(padL, midY); ctx.closePath();
+    ctx.fillStyle = b.col + '12'; ctx.fill();
+    if (b.dynamic) {
+      const liveAt = f => bell(b.f, b.live, b.q, f);
+      // live brighter line + GR fill between static and live
+      strokePts(trace(liveAt, 400), b.col, 4.5);
+      ctx.beginPath();
+      trace(shapeAt, 300).forEach(([x,y],i)=> i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y));
+      trace(liveAt, 300).reverse().forEach(([x,y])=> ctx.lineTo(x,y));
+      ctx.closePath();
+      ctx.fillStyle = b.col + '44'; ctx.fill();
+    }
+    const bx = xOf(b.f), by = yOf(b.g);
+    blob(bx, by, b.col, b.n, false);
+    if (b.dynamic) {
+      ctx.beginPath(); ctx.arc(bx, by, 23, 0, 7);
+      ctx.strokeStyle = b.col + '55'; ctx.lineWidth = 2; ctx.stroke();
+    }
+  }
+
+  // composite white curve: sum of everything static
+  function total(fIn) {
+    let t = 0;
+    for (const L of regions) t += plateau(L.lo, L.hi, L.g, fIn);
+    for (const b of points) t += bell(b.f, b.g, b.q, fIn);
+    return t;
+  }
+  strokePts(trace(total, 500), 'rgba(255,255,255,0.75)', 1.8);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.font='14px sans-serif'; ctx.textAlign='left';
+  [-12,-6,0,6,12].forEach(db=>ctx.fillText((db>0?'+':'')+db, 6, yOf(db)+5));
+}
+draw();
+</script>
+</body>
+</html>
