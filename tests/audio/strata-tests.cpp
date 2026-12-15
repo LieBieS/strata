@@ -7,6 +7,7 @@
 #include "dsp/analysis/SpectrumAnalyser.h"
 #include "dsp/crossover/RegionExtractionFilter.h"
 #include "dsp/dynamics/EnvelopeDetector.h"
+#include "dsp/dynamics/GainComputer.h"
 #include "ui/display/SpectrumDisplayComponent.h"
 #include "ui/panels/ControlStripComponent.h"
 
@@ -1032,6 +1033,58 @@ bool testDetector()
     return true;
 }
 
+bool testGainComputer()
+{
+    struct Case
+    {
+        double input;
+        double threshold;
+        double ratio;
+        double knee;
+        double range;
+        double expected;
+    };
+
+    constexpr Case cases[] = {
+        { -10.0, -20.0, 4.0, 0.0, 60.0, -7.5 },
+        { 0.0, -20.0, 4.0, 0.0, 60.0, -15.0 },
+        { -30.0, -20.0, 4.0, 0.0, 60.0, 0.0 },
+        { -10.0, -20.0, 4.0, 0.0, 6.0, -6.0 },
+    };
+
+    for (const auto& testCase : cases)
+    {
+        const auto actual = strata::GainComputer::computeGainDb(testCase.input,
+                                                                testCase.threshold,
+                                                                testCase.ratio,
+                                                                testCase.knee,
+                                                                testCase.range);
+        const auto error = std::abs(actual - testCase.expected);
+
+        if (error >= 0.1)
+        {
+            std::fprintf(stderr,
+                         "gain-computer: input %.2f expected %.4f actual %.4f error %.4f\n",
+                         testCase.input, testCase.expected, actual, error);
+            return false;
+        }
+    }
+
+    const auto insideKnee = strata::GainComputer::computeGainDb(-20.0, -20.0, 4.0, 12.0, 60.0);
+    const auto belowKnee = strata::GainComputer::computeGainDb(-25.0, -20.0, 4.0, 12.0, 60.0);
+    const auto aboveKnee = strata::GainComputer::computeGainDb(-13.0, -20.0, 4.0, 12.0, 60.0);
+
+    if (insideKnee >= 0.0 || belowKnee >= 0.0 || std::abs(aboveKnee + 5.25) > 0.1)
+    {
+        std::fprintf(stderr, "gain-computer: knee behaviour incorrect %.4f %.4f %.4f\n",
+                     insideKnee, belowKnee, aboveKnee);
+        return false;
+    }
+
+    return true;
+}
+
+
 bool testDisplaySmoke()
 {
     const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
@@ -1304,6 +1357,7 @@ constexpr TestCase testCases[] = {
     { "analyser", testAnalyser },
     { "lr-reconstruction", testLrReconstruction },
     { "detector", testDetector },
+    { "gain-computer", testGainComputer },
     { "display-smoke", testDisplaySmoke },
     { "interaction", testInteractionModel },
     { "control-strip", testControlStrip },

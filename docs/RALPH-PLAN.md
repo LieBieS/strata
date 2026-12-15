@@ -218,6 +218,8 @@ perf recorded. Human checkpoint: does it feel Pro-Q class for static work.**
 - Pass: attack/release times within 5% of nominal at 63% settling.
 
 ### T022 - Gain computer
+**Status: COMPLETE**
+
 - Deliverable: soft-knee compression curve, ratio 1:1-20:1+inf, expansion
   below 1:1, range cap. Test vs analytic curve points.
 - Verify: `./build/tests/strata-tests --testcase=gain-computer`
