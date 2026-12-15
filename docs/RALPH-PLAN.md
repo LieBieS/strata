@@ -62,6 +62,8 @@ lands - never loosened.
 - Pass: exit 0 at strictness 10, no failures in log.
 
 ### T003 - Benchmark harness
+**Status: COMPLETE**
+
 - Deliverable: `tests/perf/strata-bench` executable rendering N seconds of
   stereo noise through the processor at 48k/512 samples, printing ns per
   sample. Machine spec written to `tests/perf/README.md`.
