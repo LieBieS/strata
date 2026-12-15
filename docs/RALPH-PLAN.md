@@ -235,6 +235,8 @@ perf recorded. Human checkpoint: does it feel Pro-Q class for static work.**
 - Pass: steady-state GR within 0.2 dB of gain computer prediction.
 
 ### T024 - Untouched spectrum passthrough
+**Status: COMPLETE**
+
 - Deliverable: proof that spectrum outside all regions is bit-clean.
 - Verify: `./build/tests/strata-tests --testcase=untouched-passthrough`
 - Pass: with one region 100-1k active at unity, out-of-band content matches
