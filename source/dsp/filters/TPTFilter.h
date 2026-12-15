@@ -5,47 +5,46 @@
 
 namespace strata
 {
-class TPTBellFilter
+struct TPTBellState
 {
-public:
-    void prepare(double newSampleRate) noexcept
-    {
-        sampleRate = std::max(1000.0, newSampleRate);
-        updateCoefficients();
-        reset();
-    }
-
-    void setParameters(float newFrequencyHz, float newQ, float newGainDb) noexcept
-    {
-        frequencyHz = std::clamp(static_cast<double>(newFrequencyHz), 1.0, sampleRate * 0.49);
-        q = std::clamp(static_cast<double>(newQ), 0.05, 128.0);
-        gainDb = std::clamp(static_cast<double>(newGainDb), -60.0, 60.0);
-        updateCoefficients();
-    }
+    double integrator1 = 0.0;
+    double integrator2 = 0.0;
 
     void reset() noexcept
     {
         integrator1 = 0.0;
         integrator2 = 0.0;
     }
+};
 
-    float processSample(float input) noexcept
+class TPTBellCoefficients
+{
+public:
+    void prepare(double newSampleRate) noexcept
     {
-        const auto inputDouble = static_cast<double>(input);
-        const auto inputMinusLowState = inputDouble - integrator2;
-        const auto band = a1 * integrator1 + a2 * inputMinusLowState;
-        const auto low = integrator2 + a2 * integrator1 + a3 * inputMinusLowState;
-
-        integrator1 = 2.0 * band - integrator1;
-        integrator2 = 2.0 * low - integrator2;
-
-        return static_cast<float>(inputDouble + bandGain * damping * band);
+        sampleRate = std::max(1000.0, newSampleRate);
+        updateCoefficients();
     }
 
-    void processBlock(float* samples, int numSamples) noexcept
+    void setParameters(double newFrequencyHz, double newQ, double newGainDb) noexcept
     {
-        for (int sample = 0; sample < numSamples; ++sample)
-            samples[sample] = processSample(samples[sample]);
+        frequencyHz = std::clamp(newFrequencyHz, 1.0, sampleRate * 0.49);
+        q = std::clamp(newQ, 0.05, 128.0);
+        gainDb = std::clamp(newGainDb, -60.0, 60.0);
+        updateCoefficients();
+    }
+
+    float processSample(float input, TPTBellState& state) const noexcept
+    {
+        const auto inputDouble = static_cast<double>(input);
+        const auto inputMinusLowState = inputDouble - state.integrator2;
+        const auto band = a1 * state.integrator1 + a2 * inputMinusLowState;
+        const auto low = state.integrator2 + a2 * state.integrator1 + a3 * inputMinusLowState;
+
+        state.integrator1 = 2.0 * band - state.integrator1;
+        state.integrator2 = 2.0 * low - state.integrator2;
+
+        return static_cast<float>(inputDouble + bandGain * damping * band);
     }
 
 private:
@@ -72,7 +71,42 @@ private:
     double a2 = 0.0;
     double a3 = 0.0;
     double bandGain = 0.0;
-    double integrator1 = 0.0;
-    double integrator2 = 0.0;
+};
+
+class TPTBellFilter
+{
+public:
+    void prepare(double newSampleRate) noexcept
+    {
+        coefficients.prepare(newSampleRate);
+        reset();
+    }
+
+    void setParameters(float newFrequencyHz, float newQ, float newGainDb) noexcept
+    {
+        coefficients.setParameters(static_cast<double>(newFrequencyHz),
+                                   static_cast<double>(newQ),
+                                   static_cast<double>(newGainDb));
+    }
+
+    void reset() noexcept
+    {
+        state.reset();
+    }
+
+    float processSample(float input) noexcept
+    {
+        return coefficients.processSample(input, state);
+    }
+
+    void processBlock(float* samples, int numSamples) noexcept
+    {
+        for (int sample = 0; sample < numSamples; ++sample)
+            samples[sample] = processSample(samples[sample]);
+    }
+
+private:
+    TPTBellCoefficients coefficients;
+    TPTBellState state;
 };
 }

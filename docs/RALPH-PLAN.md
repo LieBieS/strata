@@ -126,6 +126,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
 - Pass: magnitude error < 0.1 dB per shape.
 
 ### T012 - One static band end to end
+**Status: COMPLETE**
+
 - Deliverable: band 0 wired: TPT filter in processBlock, gain/freq/Q params,
   automation-safe smoothed updates.
 - Verify: `./build/tests/strata-tests --testcase=one-band-eq`

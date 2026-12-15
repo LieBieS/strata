@@ -13,9 +13,15 @@ if printf '%s\n' "$process_block" | grep -E "$pattern"; then
     exit 1
 fi
 
-if grep -E '\b(new|malloc|calloc|realloc|free|Mutex|printf|cout|File|Logger)\b' "$band_model_source"; then
-    echo "forbidden operation found in band model" >&2
-    exit 1
-fi
+for audio_path in \
+    "$band_model_source" \
+    "$root_dir/source/dsp/StaticEQBand.h" \
+    "$root_dir/source/dsp/filters/TPTFilter.h"
+do
+    if grep -E '\b(new|malloc|calloc|realloc|free|Mutex|printf|cout|File|Logger)\b' "$audio_path"; then
+        echo "forbidden operation found in audio path: $audio_path" >&2
+        exit 1
+    fi
+done
 
 echo "audio-thread audit clean"

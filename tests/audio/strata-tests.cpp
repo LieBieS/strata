@@ -68,6 +68,18 @@ bool testPassthrough()
 
         if (std::memcmp(expected, actual, byteCount) != 0)
         {
+            for (int sample = 0; sample < blockSize; ++sample)
+            {
+                if (std::memcmp(&expected[sample], &actual[sample], sizeof(float)) != 0)
+                {
+                    std::fprintf(stderr,
+                                 "passthrough: channel %d sample %d expected %.9g actual %.9g delta %.9g\n",
+                                 channel, sample, expected[sample], actual[sample],
+                                 actual[sample] - expected[sample]);
+                    break;
+                }
+            }
+
             std::fprintf(stderr, "passthrough: channel %d is not bit-identical\n", channel);
             return false;
         }
@@ -597,6 +609,110 @@ bool testTptShapes()
     return true;
 }
 
+
+double measureProcessorMagnitude(juce::AudioProcessor& processor, double frequencyHz)
+{
+    constexpr int settleSamples = 48000;
+    constexpr int measuredSamples = 48000;
+    constexpr int renderBlockSize = 480;
+    constexpr double pi = juce::MathConstants<double>::pi;
+
+    juce::AudioBuffer<float> buffer(channels, renderBlockSize);
+    juce::MidiBuffer midi;
+    double sinSum = 0.0;
+    double cosSum = 0.0;
+    int sampleIndex = 0;
+
+    while (sampleIndex < settleSamples + measuredSamples)
+    {
+        for (int sample = 0; sample < renderBlockSize; ++sample)
+        {
+            const auto phase = 2.0 * pi * frequencyHz
+                               * static_cast<double>(sampleIndex + sample) / sampleRate;
+            const auto input = static_cast<float>(std::sin(phase));
+
+            for (int channel = 0; channel < channels; ++channel)
+                buffer.setSample(channel, sample, input);
+        }
+
+        processor.processBlock(buffer, midi);
+
+        for (int sample = 0; sample < renderBlockSize; ++sample)
+        {
+            const auto absoluteSample = sampleIndex + sample;
+
+            if (absoluteSample >= settleSamples)
+            {
+                const auto phase = 2.0 * pi * frequencyHz
+                                   * static_cast<double>(absoluteSample) / sampleRate;
+                const auto output = static_cast<double>(buffer.getSample(0, sample));
+                sinSum += output * std::sin(phase);
+                cosSum += output * std::cos(phase);
+            }
+        }
+
+        sampleIndex += renderBlockSize;
+    }
+
+    return 2.0 * std::sqrt(sinSum * sinSum + cosSum * cosSum)
+           / static_cast<double>(measuredSamples);
+}
+
+bool testOneBandEq()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "one-band-eq: failed to create processor\n");
+        return false;
+    }
+
+    auto* frequency = findParameter(*processor, "band0Frequency");
+    auto* gain = findParameter(*processor, "band0Gain");
+    auto* q = findParameter(*processor, "band0Q");
+
+    if (frequency == nullptr || gain == nullptr || q == nullptr)
+    {
+        std::fprintf(stderr, "one-band-eq: band 0 frequency/gain/Q parameters not found\n");
+        return false;
+    }
+
+    auto* rangedFrequency = dynamic_cast<juce::RangedAudioParameter*>(frequency);
+    auto* rangedGain = dynamic_cast<juce::RangedAudioParameter*>(gain);
+    auto* rangedQ = dynamic_cast<juce::RangedAudioParameter*>(q);
+
+    if (rangedFrequency == nullptr || rangedGain == nullptr || rangedQ == nullptr)
+    {
+        std::fprintf(stderr, "one-band-eq: band 0 parameters are not ranged\n");
+        return false;
+    }
+
+    frequency->setValueNotifyingHost(rangedFrequency->convertTo0to1(1000.0f));
+    gain->setValueNotifyingHost(rangedGain->convertTo0to1(6.0f));
+    q->setValueNotifyingHost(rangedQ->convertTo0to1(1.4f));
+    processor->prepareToPlay(sampleRate, blockSize);
+
+    const auto centreMagnitude = measureProcessorMagnitude(*processor, 1000.0);
+    const auto lowMagnitude = measureProcessorMagnitude(*processor, 20.0);
+    processor->releaseResources();
+
+    const auto centreDb = juce::Decibels::gainToDecibels(centreMagnitude);
+    const auto lowDb = juce::Decibels::gainToDecibels(lowMagnitude);
+    const auto centreErrorDb = std::abs(centreDb - 6.0);
+    const auto lowErrorDb = std::abs(lowDb);
+
+    if (centreErrorDb > 0.1 || lowErrorDb > 0.05)
+    {
+        std::fprintf(stderr,
+                     "one-band-eq: centre %.5f dB (error %.5f), 20 Hz %.5f dB (error %.5f)\n",
+                     centreDb, centreErrorDb, lowDb, lowErrorDb);
+        return false;
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -609,6 +725,7 @@ constexpr TestCase testCases[] = {
     { "band-lifecycle", testBandLifecycle },
     { "tpt-bell", testTptBell },
     { "tpt-shapes", testTptShapes },
+    { "one-band-eq", testOneBandEq },
 };
 }
 
