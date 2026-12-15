@@ -3,9 +3,11 @@
 
 StrataAudioProcessorEditor::StrataAudioProcessorEditor(StrataAudioProcessor& audioProcessor)
     : AudioProcessorEditor(&audioProcessor),
-      spectrumDisplay(audioProcessor.getSpectrumAnalyser(), audioProcessor, &audioProcessor)
+      spectrumDisplay(audioProcessor.getSpectrumAnalyser(), audioProcessor, &audioProcessor),
+      controlStrip(audioProcessor, audioProcessor)
 {
     addAndMakeVisible(spectrumDisplay);
+    addAndMakeVisible(controlStrip);
     setSize(1180, 680);
     startTimerHz(30);
 }
@@ -44,12 +46,15 @@ void StrataAudioProcessorEditor::timerCallback()
         processor->getSpectrumAnalyser().processFifo();
 
     spectrumDisplay.repaint();
+    controlStrip.refresh();
 }
 
 void StrataAudioProcessorEditor::resized()
 {
     auto area = getLocalBounds();
     area.removeFromTop(54);
-    area.removeFromBottom(170);
+    area.removeFromBottom(34);
+    auto stripArea = area.removeFromBottom(strata::ControlStripComponent::preferredHeight);
+    controlStrip.setBounds(stripArea.reduced(10, 4));
     spectrumDisplay.setBounds(area.reduced(10, 6));
 }

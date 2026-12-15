@@ -6,6 +6,7 @@
 #include "dsp/filters/TPTShapeFilter.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
 #include "ui/display/SpectrumDisplayComponent.h"
+#include "ui/panels/ControlStripComponent.h"
 
 #include <array>
 #include <atomic>
@@ -1066,6 +1067,107 @@ bool testInteractionModel()
     return true;
 }
 
+
+
+bool testControlStrip()
+{
+    const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "control-strip: failed to create processor\n");
+        return false;
+    }
+
+    auto* controller = dynamic_cast<strata::BandInteractionController*>(processor.get());
+    auto* provider = dynamic_cast<strata::BandVisualStateProvider*>(processor.get());
+
+    if (controller == nullptr || provider == nullptr)
+    {
+        std::fprintf(stderr, "control-strip: processor does not expose UI interfaces\n");
+        return false;
+    }
+
+    strata::ControlStripComponent strip(*provider, *controller);
+    strip.setSize(900, strata::ControlStripComponent::preferredHeight);
+    strip.refresh();
+
+    controller->selectBand(0);
+    strip.gainControl().setValue(4.0, juce::sendNotificationSync);
+
+    if (std::abs(provider->getVisualBandState(0).gainDb - 4.0f) > 0.02f)
+    {
+        std::fprintf(stderr, "control-strip: gain edit did not reach processor (%.4f)\n",
+                     provider->getVisualBandState(0).gainDb);
+        return false;
+    }
+
+    controller->setBandGain(0, -2.0f);
+    strip.refresh();
+
+    if (std::abs(strip.gainControl().getValue() + 2.0) > 0.02)
+    {
+        std::fprintf(stderr, "control-strip: processor edit did not reach strip (%.4f)\n",
+                     strip.gainControl().getValue());
+        return false;
+    }
+
+    const auto second = controller->createPointBand(2000.0f, -3.0f);
+
+    if (second < 0)
+    {
+        std::fprintf(stderr, "control-strip: failed to create second band\n");
+        return false;
+    }
+
+    controller->setBandGain(0, 0.0f);
+    controller->selectBand(second);
+    controller->toggleBandSelection(0);
+
+    if (! controller->isBandSelected(0) || ! controller->isBandSelected(second))
+    {
+        std::fprintf(stderr, "control-strip: multi-selection state incorrect\n");
+        return false;
+    }
+
+    strip.refresh();
+    strip.gainControl().setValue(2.0, juce::sendNotificationSync);
+
+    const auto firstGain = provider->getVisualBandState(0).gainDb;
+    const auto secondGain = provider->getVisualBandState(second).gainDb;
+
+    if (std::abs(firstGain - 2.0f) > 0.03f || std::abs(secondGain + 1.0f) > 0.03f)
+    {
+        std::fprintf(stderr,
+                     "control-strip: relative multi-edit produced %.3f and %.3f, expected 2 and -1\n",
+                     firstGain, secondGain);
+        return false;
+    }
+
+    strip.shapeControl().setSelectedItemIndex(static_cast<int>(strata::TPTShape::highShelf),
+                                               juce::sendNotificationSync);
+
+    if (provider->getVisualBandState(0).shape != strata::TPTShape::highShelf
+        || provider->getVisualBandState(second).shape != strata::TPTShape::highShelf)
+    {
+        std::fprintf(stderr, "control-strip: shape edit did not apply to selection\n");
+        return false;
+    }
+
+    juce::Image image(juce::Image::ARGB, 900, strata::ControlStripComponent::preferredHeight, true);
+    juce::Graphics graphics(image);
+    strip.paintEntireComponent(graphics, true);
+
+    if (image.getPixelAt(450, 60).getAlpha() == 0)
+    {
+        std::fprintf(stderr, "control-strip: component did not paint\n");
+        return false;
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -1084,6 +1186,7 @@ constexpr TestCase testCases[] = {
     { "analyser", testAnalyser },
     { "display-smoke", testDisplaySmoke },
     { "interaction", testInteractionModel },
+    { "control-strip", testControlStrip },
 };
 }
 

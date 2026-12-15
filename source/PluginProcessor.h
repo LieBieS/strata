@@ -53,6 +53,8 @@ public:
     int createPointBand(float frequencyHz, float gainDb) override;
     void deleteBand(int index) override;
     void selectBand(int index) override;
+    void toggleBandSelection(int index) override;
+    bool isBandSelected(int index) const override;
     int getSelectedBand() const override;
     void setBandFrequency(int index, float frequencyHz) override;
     void setBandGain(int index, float gainDb) override;
@@ -72,6 +74,7 @@ private:
     void setBandParameterNormalised(int index, const char* suffix, float value);
 
     juce::AudioProcessorValueTreeState parameters;
+    std::uint32_t selectedBandMask = 1;
     int selectedBand = 0;
 
     std::atomic<float>* inputGainParameter = nullptr;

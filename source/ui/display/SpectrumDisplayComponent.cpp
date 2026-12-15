@@ -179,6 +179,13 @@ void SpectrumDisplayComponent::mouseDown(const juce::MouseEvent& event)
         return;
     }
 
+    if (hitBand >= 0 && event.mods.isShiftDown())
+    {
+        interactionController->toggleBandSelection(hitBand);
+        draggedBand = -1;
+        return;
+    }
+
     interactionController->selectBand(hitBand);
     draggedBand = hitBand;
 
@@ -533,7 +540,7 @@ void SpectrumDisplayComponent::drawBandBlob(juce::Graphics& graphics,
     graphics.setColour(juce::Colour(0xff0d151b).withAlpha(0.92f));
     graphics.fillEllipse(outer);
     const auto selected = interactionController != nullptr
-                          && interactionController->getSelectedBand() == index;
+                          && interactionController->isBandSelected(index);
 
     if (selected)
     {

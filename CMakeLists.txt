@@ -43,6 +43,7 @@ target_sources(Strata
         source/PluginEditor.cpp
         source/engine/BandModel.cpp
         source/ui/display/SpectrumDisplayComponent.cpp
+        source/ui/panels/ControlStripComponent.cpp
 )
 
 target_compile_definitions(Strata

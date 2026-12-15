@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 
 #include "ui/display/SpectrumDisplayComponent.h"
+#include "ui/panels/ControlStripComponent.h"
 
 class StrataAudioProcessor;
 
@@ -20,6 +21,7 @@ private:
     void timerCallback() override;
 
     strata::SpectrumDisplayComponent spectrumDisplay;
+    strata::ControlStripComponent controlStrip;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessorEditor)
 };

@@ -186,6 +186,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
 - Pass: all gestures in UI-DESIGN.md section 4 rows 1-7 functional.
 
 ### T019 - Adaptive control strip: static section
+**Status: COMPLETE**
+
 - Deliverable: strip with freq/gain/Q (+shape, slope) knobs bound to selected
   band, multi-select relative adjust.
 - Verify: human check + parameter automation still exact (test re-run T012).

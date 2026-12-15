@@ -478,6 +478,36 @@ void StrataAudioProcessor::deleteBand(int index)
 void StrataAudioProcessor::selectBand(int index)
 {
     selectedBand = index;
+    selectedBandMask = index >= 0 && index < static_cast<int>(strata::BandModel::maxBands)
+                       ? static_cast<std::uint32_t>(1) << index
+                       : 0;
+}
+
+void StrataAudioProcessor::toggleBandSelection(int index)
+{
+    if (index < 0 || index >= static_cast<int>(strata::BandModel::maxBands))
+        return;
+
+    selectedBandMask ^= static_cast<std::uint32_t>(1) << index;
+
+    if ((selectedBandMask & (static_cast<std::uint32_t>(1) << index)) != 0)
+    {
+        selectedBand = index;
+        return;
+    }
+
+    selectedBand = -1;
+
+    for (int candidate = 0; candidate < static_cast<int>(strata::BandModel::maxBands); ++candidate)
+        if ((selectedBandMask & (static_cast<std::uint32_t>(1) << candidate)) != 0)
+            selectedBand = candidate;
+}
+
+bool StrataAudioProcessor::isBandSelected(int index) const
+{
+    return index >= 0
+           && index < static_cast<int>(strata::BandModel::maxBands)
+           && (selectedBandMask & (static_cast<std::uint32_t>(1) << index)) != 0;
 }
 
 int StrataAudioProcessor::getSelectedBand() const

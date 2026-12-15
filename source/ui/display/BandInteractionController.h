@@ -12,6 +12,8 @@ public:
     virtual int createPointBand(float frequencyHz, float gainDb) = 0;
     virtual void deleteBand(int index) = 0;
     virtual void selectBand(int index) = 0;
+    virtual void toggleBandSelection(int index) = 0;
+    virtual bool isBandSelected(int index) const = 0;
     virtual int getSelectedBand() const = 0;
     virtual void setBandFrequency(int index, float frequencyHz) = 0;
     virtual void setBandGain(int index, float gainDb) = 0;
