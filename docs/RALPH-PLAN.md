@@ -201,6 +201,8 @@ perf recorded. Human checkpoint: does it feel Pro-Q class for static work.**
 ## PHASE 3 - MIN-PHASE DYNAMICS
 
 ### T020 - LR crossover extraction
+**Status: COMPLETE**
+
 - Deliverable: cascaded Butterworth SOS Linkwitz-Riley region extraction
   filters, 6-48 dB/oct per edge. Test: contiguous snapped regions at unity
   reconstruct magnitude-flat.

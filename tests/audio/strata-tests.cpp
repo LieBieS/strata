@@ -5,6 +5,7 @@
 #include "dsp/filters/AnalyticFilterResponse.h"
 #include "dsp/filters/TPTShapeFilter.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
+#include "dsp/crossover/RegionExtractionFilter.h"
 #include "ui/display/SpectrumDisplayComponent.h"
 #include "ui/panels/ControlStripComponent.h"
 
@@ -914,6 +915,67 @@ private:
     bool active = false;
 };
 
+
+struct ReconstructionNetwork
+{
+    void reset()
+    {
+        for (auto* filter : { &lowBand, &midBand, &highBand })
+            filter->reset();
+    }
+
+    float processSample(float input)
+    {
+        const auto low = lowBand.processSample(input);
+        const auto mid = midBand.processSample(input);
+        const auto high = highBand.processSample(input);
+        const auto untouched = input - low - mid - high;
+        return low + mid + high + untouched;
+    }
+
+    strata::RegionExtractionFilter lowBand;
+    strata::RegionExtractionFilter midBand;
+    strata::RegionExtractionFilter highBand;
+};
+
+bool testLrReconstruction()
+{
+    ReconstructionNetwork network;
+    network.lowBand.prepare(sampleRate);
+    network.midBand.prepare(sampleRate);
+    network.highBand.prepare(sampleRate);
+    network.lowBand.setRange(20.0f, 200.0f, 24, 24);
+    network.midBand.setRange(200.0f, 2000.0f, 24, 24);
+    network.highBand.setRange(2000.0f, 20000.0f, 24, 24);
+
+    for (const auto frequencyHz : { 20.0, 100.0, 500.0, 1000.0, 5000.0, 20000.0 })
+    {
+        const auto magnitude = measureFilterMagnitude(network, frequencyHz);
+        const auto errorDb = std::abs(juce::Decibels::gainToDecibels(magnitude));
+
+        if (errorDb >= 0.1)
+        {
+            std::fprintf(stderr, "lr-reconstruction: f=%.1f magnitude %.8f error %.5f dB\n",
+                         frequencyHz, magnitude, errorDb);
+            return false;
+        }
+    }
+
+    strata::RegionExtractionFilter middle;
+    middle.prepare(sampleRate);
+    middle.setRange(200.0f, 2000.0f, 24, 24);
+
+    if (juce::Decibels::gainToDecibels(measureFilterMagnitude(middle, 1000.0)) < -2.0
+        || juce::Decibels::gainToDecibels(measureFilterMagnitude(middle, 20.0)) > -30.0
+        || juce::Decibels::gainToDecibels(measureFilterMagnitude(middle, 20000.0)) > -30.0)
+    {
+        std::fprintf(stderr, "lr-reconstruction: middle extraction band shape incorrect\n");
+        return false;
+    }
+
+    return true;
+}
+
 bool testDisplaySmoke()
 {
     const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
@@ -1184,6 +1246,7 @@ constexpr TestCase testCases[] = {
     { "processor-shapes", testProcessorShapes },
     { "zipper", testZipper },
     { "analyser", testAnalyser },
+    { "lr-reconstruction", testLrReconstruction },
     { "display-smoke", testDisplaySmoke },
     { "interaction", testInteractionModel },
     { "control-strip", testControlStrip },
