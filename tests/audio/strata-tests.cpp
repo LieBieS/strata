@@ -713,6 +713,133 @@ bool testOneBandEq()
     return true;
 }
 
+
+bool testZipper()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "zipper: failed to create processor\n");
+        return false;
+    }
+
+    auto* frequency = findParameter(*processor, "band0Frequency");
+    auto* gain = findParameter(*processor, "band0Gain");
+    auto* q = findParameter(*processor, "band0Q");
+
+    if (frequency == nullptr || gain == nullptr || q == nullptr)
+    {
+        std::fprintf(stderr, "zipper: band 0 frequency/gain/Q parameters not found\n");
+        return false;
+    }
+
+    auto* rangedFrequency = dynamic_cast<juce::RangedAudioParameter*>(frequency);
+    auto* rangedGain = dynamic_cast<juce::RangedAudioParameter*>(gain);
+    auto* rangedQ = dynamic_cast<juce::RangedAudioParameter*>(q);
+
+    if (rangedFrequency == nullptr || rangedGain == nullptr || rangedQ == nullptr)
+    {
+        std::fprintf(stderr, "zipper: band 0 parameters are not ranged\n");
+        return false;
+    }
+
+    frequency->setValueNotifyingHost(rangedFrequency->convertTo0to1(20.0f));
+    gain->setValueNotifyingHost(rangedGain->convertTo0to1(6.0f));
+    q->setValueNotifyingHost(rangedQ->convertTo0to1(1.0f));
+
+    const auto inputFrequencyHz = static_cast<double>(
+        rangedFrequency->convertFrom0to1(frequency->getValue()));
+
+    processor->prepareToPlay(sampleRate, blockSize);
+
+    constexpr double pi = juce::MathConstants<double>::pi;
+    constexpr float inputAmplitude = 0.5f;
+    constexpr int settlingBlocks = 16;
+    constexpr int automatedBlocks = 80;
+    constexpr int smoothingSamples = 960;
+    constexpr double maximumAllowedResidual = 0.001;
+
+    juce::AudioBuffer<float> buffer(channels, blockSize);
+    juce::MidiBuffer midi;
+    std::int64_t inputSampleIndex = 0;
+    double maximumResidual = 0.0;
+    bool highGainTarget = true;
+    float expectedCurrentDb = 6.0f;
+    float expectedTargetDb = 6.0f;
+    float expectedStepDb = 0.0f;
+    int expectedCountdown = 0;
+
+    for (int block = 0; block < settlingBlocks + automatedBlocks; ++block)
+    {
+        if (block >= settlingBlocks)
+        {
+            highGainTarget = ! highGainTarget;
+            const auto targetDb = highGainTarget ? 6.0f : 0.0f;
+            gain->setValueNotifyingHost(rangedGain->convertTo0to1(targetDb));
+
+            if (! juce::approximatelyEqual(targetDb, expectedTargetDb))
+            {
+                expectedTargetDb = targetDb;
+                expectedCountdown = smoothingSamples;
+                expectedStepDb = (expectedTargetDb - expectedCurrentDb)
+                                 / static_cast<float>(expectedCountdown);
+            }
+        }
+
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto phase = 2.0 * pi * inputFrequencyHz
+                               * static_cast<double>(inputSampleIndex + sample) / sampleRate;
+            const auto input = static_cast<float>(std::sin(phase)) * inputAmplitude;
+
+            for (int channel = 0; channel < channels; ++channel)
+                buffer.setSample(channel, sample, input);
+        }
+
+        processor->processBlock(buffer, midi);
+
+        if (block >= settlingBlocks)
+        {
+            for (int sample = 0; sample < blockSize; ++sample)
+            {
+                if (expectedCountdown > 0)
+                {
+                    --expectedCountdown;
+
+                    if (expectedCountdown > 0)
+                        expectedCurrentDb += expectedStepDb;
+                    else
+                        expectedCurrentDb = expectedTargetDb;
+                }
+
+                const auto absoluteSample = inputSampleIndex + sample;
+                const auto phase = 2.0 * pi * inputFrequencyHz
+                                   * static_cast<double>(absoluteSample) / sampleRate;
+                const auto input = std::sin(phase) * inputAmplitude;
+                const auto expectedGain = std::pow(10.0, static_cast<double>(expectedCurrentDb) / 20.0);
+                const auto expectedOutput = input * expectedGain;
+                const auto output = static_cast<double>(buffer.getSample(0, sample));
+                maximumResidual = std::max(maximumResidual, std::abs(output - expectedOutput));
+            }
+        }
+
+        inputSampleIndex += blockSize;
+    }
+
+    processor->releaseResources();
+
+    if (maximumResidual > maximumAllowedResidual)
+    {
+        std::fprintf(stderr,
+                     "zipper: maximum residual %.8f (%.2f dBFS) exceeds -60 dBFS\n",
+                     maximumResidual, juce::Decibels::gainToDecibels(maximumResidual));
+        return false;
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -726,6 +853,7 @@ constexpr TestCase testCases[] = {
     { "tpt-bell", testTptBell },
     { "tpt-shapes", testTptShapes },
     { "one-band-eq", testOneBandEq },
+    { "zipper", testZipper },
 };
 }
 

@@ -135,6 +135,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
   at 20 Hz.
 
 ### T013 - Zipper noise gate
+**Status: COMPLETE**
+
 - Deliverable: parameter smoothing test - sine input, step gain automation
   every block, measure discontinuities.
 - Verify: `./build/tests/strata-tests --testcase=zipper`
