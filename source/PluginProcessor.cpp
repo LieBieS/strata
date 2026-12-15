@@ -201,6 +201,7 @@ void StrataAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         juce::Decibels::decibelsToGain(outputGainParameter->load()));
     wetSmoothed.setCurrentAndTargetValue(dryWetParameter->load() / 100.0f);
     bands.prepare(sampleRate, samplesPerBlock);
+    spectrumAnalyser.prepare(sampleRate);
     for (std::size_t index = 0; index < staticEqBands.size(); ++index)
     {
         staticEqBands[index].prepare(sampleRate, smoothingSeconds);
@@ -335,6 +336,8 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     if (outputGainActive)
         applySmoothedGain(buffer, outputGainSmoothed);
+
+    spectrumAnalyser.pushSamples(buffer);
 }
 
 int StrataAudioProcessor::addBand(const strata::BandSpec& spec)
@@ -355,6 +358,11 @@ bool StrataAudioProcessor::isBandActive(int index) const
 std::uint32_t StrataAudioProcessor::activeBandMask() const
 {
     return bands.activeBandMask();
+}
+
+strata::SpectrumAnalyser& StrataAudioProcessor::getSpectrumAnalyser()
+{
+    return spectrumAnalyser;
 }
 
 bool StrataAudioProcessor::hasEditor() const

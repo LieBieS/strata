@@ -152,6 +152,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
   non-flat bands measured and recorded (no hard threshold yet).
 
 ### T015 - FFT analyser path
+**Status: COMPLETE**
+
 - Deliverable: lock-free FIFO (AbstractFifo) from audio thread, analyser
   producing spectrum frames at 30-60 Hz on a timer thread. Windowing +
   smoothing. Test: feed 1 kHz sine headlessly, peak bin at 1 kHz +/- half bin.

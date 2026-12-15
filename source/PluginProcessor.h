@@ -4,9 +4,11 @@
 
 #include "engine/BandModel.h"
 #include "dsp/StaticEQBand.h"
+#include "dsp/analysis/SpectrumAnalyser.h"
 
 class StrataAudioProcessor final : public juce::AudioProcessor,
-                                     public strata::BandController
+                                     public strata::BandController,
+                                     public strata::SpectrumAnalyserProvider
 {
 public:
     StrataAudioProcessor();
@@ -39,6 +41,7 @@ public:
     bool removeBand(int index) override;
     bool isBandActive(int index) const override;
     std::uint32_t activeBandMask() const override;
+    strata::SpectrumAnalyser& getSpectrumAnalyser() override;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -60,6 +63,7 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> wetSmoothed { 1.0f };
     juce::AudioBuffer<float> dryBuffer;
     strata::BandModel bands;
+    strata::SpectrumAnalyser spectrumAnalyser;
     std::array<strata::StaticEQBand, strata::BandModel::maxBands> staticEqBands;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessor)

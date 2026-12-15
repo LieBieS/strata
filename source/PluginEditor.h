@@ -4,15 +4,18 @@
 
 class StrataAudioProcessor;
 
-class StrataAudioProcessorEditor final : public juce::AudioProcessorEditor
+class StrataAudioProcessorEditor final : public juce::AudioProcessorEditor,
+                                           private juce::Timer
 {
 public:
     explicit StrataAudioProcessorEditor(StrataAudioProcessor&);
-    ~StrataAudioProcessorEditor() override = default;
+    ~StrataAudioProcessorEditor() override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
 
 private:
+    void timerCallback() override;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessorEditor)
 };

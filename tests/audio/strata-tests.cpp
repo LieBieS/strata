@@ -3,6 +3,7 @@
 #include "engine/BandModel.h"
 #include "dsp/filters/TPTFilter.h"
 #include "dsp/filters/TPTShapeFilter.h"
+#include "dsp/analysis/SpectrumAnalyser.h"
 
 #include <array>
 #include <atomic>
@@ -840,6 +841,88 @@ bool testZipper()
     return true;
 }
 
+
+bool testAnalyser()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "analyser: failed to create processor\n");
+        return false;
+    }
+
+    auto* analyserProvider = dynamic_cast<strata::SpectrumAnalyserProvider*>(processor.get());
+
+    if (analyserProvider == nullptr)
+    {
+        std::fprintf(stderr, "analyser: processor does not expose SpectrumAnalyserProvider\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+
+    constexpr double inputFrequencyHz = 1000.0;
+    constexpr double pi = juce::MathConstants<double>::pi;
+    constexpr int renderBlocks = 80;
+
+    juce::AudioBuffer<float> buffer(channels, blockSize);
+    juce::MidiBuffer midi;
+    auto& analyser = analyserProvider->getSpectrumAnalyser();
+
+    for (int block = 0; block < renderBlocks; ++block)
+    {
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto phase = 2.0 * pi * inputFrequencyHz
+                               * static_cast<double>(block * blockSize + sample) / sampleRate;
+            const auto input = static_cast<float>(std::sin(phase)) * 0.5f;
+
+            for (int channel = 0; channel < channels; ++channel)
+                buffer.setSample(channel, sample, input);
+        }
+
+        processor->processBlock(buffer, midi);
+        analyser.processFifo();
+    }
+
+    processor->releaseResources();
+
+    if (analyser.getFrameCount() == 0)
+    {
+        std::fprintf(stderr, "analyser: no spectrum frame produced\n");
+        return false;
+    }
+
+    auto peakBin = 1;
+    auto peakMagnitude = analyser.getMagnitude(1);
+
+    for (int bin = 2; bin < analyser.getNumBins(); ++bin)
+    {
+        const auto magnitude = analyser.getMagnitude(bin);
+
+        if (magnitude > peakMagnitude)
+        {
+            peakMagnitude = magnitude;
+            peakBin = bin;
+        }
+    }
+
+    const auto peakFrequency = analyser.getBinFrequency(peakBin);
+    const auto binWidth = sampleRate / static_cast<double>(strata::SpectrumAnalyser::fftSize);
+    const auto errorHz = std::abs(peakFrequency - inputFrequencyHz);
+
+    if (errorHz > binWidth * 0.5)
+    {
+        std::fprintf(stderr,
+                     "analyser: peak %.3f Hz in bin %d, expected 1000 Hz +/- %.3f Hz\n",
+                     peakFrequency, peakBin, binWidth * 0.5);
+        return false;
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -854,6 +937,7 @@ constexpr TestCase testCases[] = {
     { "tpt-shapes", testTptShapes },
     { "one-band-eq", testOneBandEq },
     { "zipper", testZipper },
+    { "analyser", testAnalyser },
 };
 }
 
