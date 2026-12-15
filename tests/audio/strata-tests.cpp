@@ -2,11 +2,13 @@
 
 #include "engine/BandModel.h"
 #include "dsp/filters/TPTFilter.h"
+#include "dsp/filters/TPTShapeFilter.h"
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -335,7 +337,8 @@ bool testBandLifecycle()
 }
 
 
-double measureTptMagnitude(strata::TPTBellFilter& filter, double frequencyHz)
+template <typename FilterType>
+double measureFilterMagnitude(FilterType& filter, double frequencyHz)
 {
     filter.reset();
 
@@ -418,7 +421,7 @@ bool testTptBell()
 
         for (const auto frequencyHz : testFrequencies)
         {
-            const auto measured = measureTptMagnitude(filter, frequencyHz);
+            const auto measured = measureFilterMagnitude(filter, frequencyHz);
             const auto expected = analyticBellMagnitude(frequencyHz,
                                                         testCase.centreFrequencyHz,
                                                         testCase.q,
@@ -440,6 +443,160 @@ bool testTptBell()
     return true;
 }
 
+
+std::complex<double> svfLow(double ratio, double q)
+{
+    return 1.0 / std::complex<double>(1.0 - ratio * ratio, ratio / q);
+}
+
+std::complex<double> svfBand(double ratio, double q)
+{
+    return std::complex<double>(0.0, ratio) / std::complex<double>(1.0 - ratio * ratio, ratio / q);
+}
+
+std::complex<double> svfHigh(double ratio, double q)
+{
+    return std::complex<double>(-ratio * ratio, 0.0) / std::complex<double>(1.0 - ratio * ratio, ratio / q);
+}
+
+double warpedFrequencyRatio(double frequencyHz, double centreFrequencyHz)
+{
+    constexpr double pi = juce::MathConstants<double>::pi;
+    return std::tan(pi * frequencyHz / sampleRate)
+           / std::tan(pi * centreFrequencyHz / sampleRate);
+}
+
+int orderFromSlope(double slopeDbPerOctave)
+{
+    return juce::jlimit(1, 8, static_cast<int>(std::lround(slopeDbPerOctave / 6.0)));
+}
+
+double analyticShapeMagnitude(strata::TPTShape shape,
+                              double frequencyHz,
+                              double centreFrequencyHz,
+                              double q,
+                              double gainDb,
+                              double slopeDbPerOctave)
+{
+    const auto ratio = warpedFrequencyRatio(frequencyHz, centreFrequencyHz);
+    const auto centreGain = std::pow(10.0, gainDb / 20.0);
+    std::complex<double> response;
+
+    switch (shape)
+    {
+        case strata::TPTShape::lowShelf:
+            response = svfHigh(ratio, q)
+                       + (std::sqrt(centreGain) / q) * svfBand(ratio, q)
+                       + centreGain * svfLow(ratio, q);
+            break;
+
+        case strata::TPTShape::highShelf:
+            response = centreGain * svfHigh(ratio, q)
+                       + (std::sqrt(centreGain) / q) * svfBand(ratio, q)
+                       + svfLow(ratio, q);
+            break;
+
+        case strata::TPTShape::lowCut:
+        {
+            const auto order = orderFromSlope(slopeDbPerOctave);
+            return 1.0 / std::sqrt(1.0 + std::pow(ratio, 2 * order));
+        }
+
+        case strata::TPTShape::highCut:
+        {
+            const auto order = orderFromSlope(slopeDbPerOctave);
+            return std::pow(ratio, order) / std::sqrt(1.0 + std::pow(ratio, 2 * order));
+        }
+
+        case strata::TPTShape::notch:
+            response = svfHigh(ratio, q) + svfLow(ratio, q);
+            break;
+
+        case strata::TPTShape::tilt:
+        {
+            const auto tiltGain = std::pow(10.0, gainDb / 40.0);
+            const auto low = 1.0 / std::complex<double>(1.0, ratio);
+            const auto high = std::complex<double>(0.0, ratio) / std::complex<double>(1.0, ratio);
+            response = tiltGain * low + (1.0 / tiltGain) * high;
+            break;
+        }
+
+        case strata::TPTShape::bandPass:
+            response = svfBand(ratio, q) / q;
+            break;
+
+        case strata::TPTShape::bell:
+            return analyticBellMagnitude(frequencyHz, centreFrequencyHz, q, gainDb);
+    }
+
+    return std::abs(response);
+}
+
+bool testTptShapes()
+{
+    struct Case
+    {
+        strata::TPTShape shape;
+        double centreFrequencyHz;
+        double q;
+        double gainDb;
+        double slopeDbPerOctave;
+    };
+
+    constexpr Case cases[] = {
+        { strata::TPTShape::lowShelf, 500.0, 0.9, 6.0, 12.0 },
+        { strata::TPTShape::highShelf, 2000.0, 0.8, -4.0, 12.0 },
+        { strata::TPTShape::lowCut, 1000.0, 0.7071, 0.0, 6.0 },
+        { strata::TPTShape::lowCut, 1000.0, 0.7071, 0.0, 24.0 },
+        { strata::TPTShape::lowCut, 1000.0, 0.7071, 0.0, 42.0 },
+        { strata::TPTShape::highCut, 1500.0, 0.7071, 0.0, 12.0 },
+        { strata::TPTShape::highCut, 1500.0, 0.7071, 0.0, 48.0 },
+        { strata::TPTShape::notch, 980.0, 2.0, 0.0, 12.0 },
+        { strata::TPTShape::tilt, 1000.0, 1.0, 6.0, 12.0 },
+        { strata::TPTShape::bandPass, 1000.0, 2.0, 0.0, 12.0 },
+    };
+
+    constexpr double testFrequencies[] = {
+        20.0, 50.0, 100.0, 200.0, 500.0,
+        1000.0, 2000.0, 5000.0, 10000.0, 20000.0
+    };
+
+    for (const auto& testCase : cases)
+    {
+        strata::TPTShapeFilter filter;
+        filter.prepare(sampleRate);
+        filter.setParameters(testCase.shape,
+                             static_cast<float>(testCase.centreFrequencyHz),
+                             static_cast<float>(testCase.q),
+                             static_cast<float>(testCase.gainDb),
+                             static_cast<int>(testCase.slopeDbPerOctave));
+
+        for (const auto frequencyHz : testFrequencies)
+        {
+            const auto measured = measureFilterMagnitude(filter, frequencyHz);
+            const auto expected = analyticShapeMagnitude(testCase.shape,
+                                                         frequencyHz,
+                                                         testCase.centreFrequencyHz,
+                                                         testCase.q,
+                                                         testCase.gainDb,
+                                                         testCase.slopeDbPerOctave);
+            const auto errorDb = std::abs(juce::Decibels::gainToDecibels(measured)
+                                          - juce::Decibels::gainToDecibels(expected));
+
+            if (errorDb >= 0.1)
+            {
+                std::fprintf(stderr,
+                             "tpt-shapes: shape=%d fc=%.1f f=%.1f expected %.8f measured %.8f error %.5f dB\n",
+                             static_cast<int>(testCase.shape), testCase.centreFrequencyHz,
+                             frequencyHz, expected, measured, errorDb);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -451,6 +608,7 @@ constexpr TestCase testCases[] = {
     { "global-params", testGlobalParams },
     { "band-lifecycle", testBandLifecycle },
     { "tpt-bell", testTptBell },
+    { "tpt-shapes", testTptShapes },
 };
 }
 

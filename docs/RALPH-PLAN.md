@@ -118,6 +118,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
 - Pass: magnitude error < 0.1 dB at test frequencies 20Hz-20kHz.
 
 ### T011 - Full shape set
+**Status: COMPLETE**
+
 - Deliverable: shelf low/high, low/high cut (6-48 dB/oct cascading), notch,
   tilt, band pass. Same test methodology as T010.
 - Verify: `./build/tests/strata-tests --testcase=tpt-shapes`
