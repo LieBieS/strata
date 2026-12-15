@@ -71,6 +71,8 @@ lands - never loosened.
 - Pass: runs, prints a number, passthrough cost documented as baseline.
 
 ### T004 - Audio test harness
+**Status: COMPLETE**
+
 - Deliverable: offline render harness `tests/audio` that can instantiate the
   processor headlessly, push a buffer through, and compare output vs
   reference. First test: passthrough is bit-identical.

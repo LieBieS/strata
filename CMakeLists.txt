@@ -91,3 +91,30 @@ set_target_properties(strata-bench PROPERTIES
 
 add_dependencies(strata-bench Strata)
 strata_enable_warnings(strata-bench)
+
+juce_add_console_app(strata-tests
+    PRODUCT_NAME strata-tests
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE
+)
+
+target_sources(strata-tests PRIVATE tests/audio/strata-tests.cpp)
+
+target_link_libraries(strata-tests
+    PRIVATE
+        $<TARGET_FILE:Strata>
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags
+)
+
+set_target_properties(strata-tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests"
+)
+
+add_dependencies(strata-tests Strata)
+strata_enable_warnings(strata-tests)
