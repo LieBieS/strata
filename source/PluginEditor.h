@@ -2,6 +2,8 @@
 
 #include <JuceHeader.h>
 
+#include "ui/display/SpectrumDisplayComponent.h"
+
 class StrataAudioProcessor;
 
 class StrataAudioProcessorEditor final : public juce::AudioProcessorEditor,
@@ -16,6 +18,8 @@ public:
 
 private:
     void timerCallback() override;
+
+    strata::SpectrumDisplayComponent spectrumDisplay;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessorEditor)
 };

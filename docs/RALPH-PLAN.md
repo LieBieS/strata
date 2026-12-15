@@ -161,6 +161,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
 - Pass: peak frequency correct, no allocation in audio path (audit).
 
 ### T016 - Display: spectrum + grid
+**Status: COMPLETE**
+
 - Deliverable: procedural render of log-freq grid, dB scale, spectrum behind.
   Match mockups/concept-f.png layout proportions.
 - Verify: manual + `cmake --build` clean; structural test: component paints

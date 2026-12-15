@@ -4,6 +4,7 @@
 #include "dsp/filters/TPTFilter.h"
 #include "dsp/filters/TPTShapeFilter.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
+#include "ui/display/SpectrumDisplayComponent.h"
 
 #include <array>
 #include <atomic>
@@ -923,6 +924,28 @@ bool testAnalyser()
     return true;
 }
 
+
+bool testDisplaySmoke()
+{
+    const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
+    strata::SpectrumAnalyser analyser;
+    analyser.prepare(sampleRate);
+    strata::SpectrumDisplayComponent display(analyser);
+    display.setSize(1100, 600);
+
+    juce::Image image(juce::Image::ARGB, 1100, 600, true);
+    juce::Graphics graphics(image);
+    display.paint(graphics);
+
+    if (image.getPixelAt(550, 300).getAlpha() == 0)
+    {
+        std::fprintf(stderr, "display-smoke: component did not paint into image\n");
+        return false;
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -938,6 +961,7 @@ constexpr TestCase testCases[] = {
     { "one-band-eq", testOneBandEq },
     { "zipper", testZipper },
     { "analyser", testAnalyser },
+    { "display-smoke", testDisplaySmoke },
 };
 }
 
