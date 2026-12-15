@@ -170,6 +170,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
 - Pass: builds, smoke test green, visual match by eye (human checkpoint ok).
 
 ### T017 - Display: point band curves + blobs
+**Status: COMPLETE**
+
 - Deliverable: render static curve per band, composite white curve, numbered
   blobs, band colours.
 - Verify: smoke test + human visual check vs mockup.

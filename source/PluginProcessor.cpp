@@ -365,6 +365,31 @@ strata::SpectrumAnalyser& StrataAudioProcessor::getSpectrumAnalyser()
     return spectrumAnalyser;
 }
 
+int StrataAudioProcessor::getNumVisualBands() const
+{
+    return static_cast<int>(strata::BandModel::maxBands);
+}
+
+strata::BandVisualState StrataAudioProcessor::getVisualBandState(int index) const
+{
+    if (index < 0 || index >= getNumVisualBands())
+        return {};
+
+    const auto slot = static_cast<std::size_t>(index);
+    return {
+        bandActiveParameters[slot]->load(std::memory_order_relaxed) >= 0.5f,
+        bandFrequencyParameters[slot]->load(std::memory_order_relaxed),
+        bandGainParameters[slot]->load(std::memory_order_relaxed),
+        bandQParameters[slot]->load(std::memory_order_relaxed)
+    };
+}
+
+double StrataAudioProcessor::getVisualSampleRate() const
+{
+    const auto rate = getSampleRate();
+    return rate > 0.0 ? rate : 48000.0;
+}
+
 bool StrataAudioProcessor::hasEditor() const
 {
     return true;

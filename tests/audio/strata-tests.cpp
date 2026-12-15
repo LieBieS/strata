@@ -925,21 +925,78 @@ bool testAnalyser()
 }
 
 
+class DisplayTestBandProvider final : public strata::BandVisualStateProvider
+{
+public:
+    explicit DisplayTestBandProvider(bool activeBand)
+        : active(activeBand)
+    {
+    }
+
+    int getNumVisualBands() const override
+    {
+        return 1;
+    }
+
+    strata::BandVisualState getVisualBandState(int) const override
+    {
+        return { active, 1000.0f, 6.0f, 1.0f };
+    }
+
+private:
+    bool active = false;
+};
+
 bool testDisplaySmoke()
 {
     const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
     strata::SpectrumAnalyser analyser;
     analyser.prepare(sampleRate);
-    strata::SpectrumDisplayComponent display(analyser);
-    display.setSize(1100, 600);
+    DisplayTestBandProvider emptyProvider(false);
+    DisplayTestBandProvider activeProvider(true);
+    strata::SpectrumDisplayComponent emptyDisplay(analyser, emptyProvider);
+    strata::SpectrumDisplayComponent activeDisplay(analyser, activeProvider);
+    emptyDisplay.setSize(1100, 600);
+    activeDisplay.setSize(1100, 600);
 
-    juce::Image image(juce::Image::ARGB, 1100, 600, true);
-    juce::Graphics graphics(image);
-    display.paint(graphics);
+    juce::Image emptyImage(juce::Image::ARGB, 1100, 600, true);
+    juce::Image activeImage(juce::Image::ARGB, 1100, 600, true);
+    {
+        juce::Graphics graphics(emptyImage);
+        emptyDisplay.paint(graphics);
+    }
+    {
+        juce::Graphics graphics(activeImage);
+        activeDisplay.paint(graphics);
+    }
 
-    if (image.getPixelAt(550, 300).getAlpha() == 0)
+    if (activeImage.getPixelAt(550, 300).getAlpha() == 0)
     {
         std::fprintf(stderr, "display-smoke: component did not paint into image\n");
+        return false;
+    }
+
+    auto differentPixels = 0;
+
+    for (int y = 0; y < activeImage.getHeight(); y += 2)
+    {
+        for (int x = 0; x < activeImage.getWidth(); x += 2)
+            if (activeImage.getPixelAt(x, y) != emptyImage.getPixelAt(x, y))
+                ++differentPixels;
+    }
+
+    if (differentPixels < 100)
+    {
+        std::fprintf(stderr, "display-smoke: active band did not visibly change render (%d pixels)\n",
+                     differentPixels);
+        return false;
+    }
+
+    const auto centreDb = strata::SpectrumDisplayComponent::bellMagnitudeDb(1000.0, 1000.0, 1.0, 6.0, sampleRate);
+
+    if (std::abs(centreDb - 6.0) > 0.1)
+    {
+        std::fprintf(stderr, "display-smoke: centre response %.4f dB, expected 6 dB\n", centreDb);
         return false;
     }
 

@@ -5,10 +5,12 @@
 #include "engine/BandModel.h"
 #include "dsp/StaticEQBand.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
+#include "ui/display/BandVisualState.h"
 
 class StrataAudioProcessor final : public juce::AudioProcessor,
                                      public strata::BandController,
-                                     public strata::SpectrumAnalyserProvider
+                                     public strata::SpectrumAnalyserProvider,
+                                     public strata::BandVisualStateProvider
 {
 public:
     StrataAudioProcessor();
@@ -42,6 +44,9 @@ public:
     bool isBandActive(int index) const override;
     std::uint32_t activeBandMask() const override;
     strata::SpectrumAnalyser& getSpectrumAnalyser() override;
+    int getNumVisualBands() const override;
+    strata::BandVisualState getVisualBandState(int index) const override;
+    double getVisualSampleRate() const override;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
