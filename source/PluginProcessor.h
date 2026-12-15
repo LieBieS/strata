@@ -5,6 +5,7 @@
 #include "engine/BandModel.h"
 #include "dsp/StaticEQBand.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
+#include "dsp/dynamics/RegionDynamicsBand.h"
 #include "ui/display/BandVisualState.h"
 #include "ui/display/BandInteractionController.h"
 
@@ -12,7 +13,8 @@ class StrataAudioProcessor final : public juce::AudioProcessor,
                                      public strata::BandController,
                                      public strata::SpectrumAnalyserProvider,
                                      public strata::BandVisualStateProvider,
-                                     public strata::BandInteractionController
+                                     public strata::BandInteractionController,
+                                     public strata::RegionDynamicsMeterProvider
 {
 public:
     StrataAudioProcessor();
@@ -64,6 +66,8 @@ public:
     void setBandDynamicRange(int index, float rangeDb) override;
     void beginBandGesture(int index) override;
     void endBandGesture(int index) override;
+    float getRegionGainReductionDb(int index) const override;
+    float getRegionEnvelopeDb(int index) const override;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -72,6 +76,7 @@ private:
     juce::RangedAudioParameter* bandParameter(int index, const char* suffix);
     void setBandParameterValue(int index, const char* suffix, float value);
     void setBandParameterNormalised(int index, const char* suffix, float value);
+    strata::RegionDynamicsSettings regionSettingsForBand(int index) const noexcept;
 
     juce::AudioProcessorValueTreeState parameters;
     std::uint32_t selectedBandMask = 1;
@@ -89,6 +94,17 @@ private:
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandShapeParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandSlopeParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandDynamicRangeParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandTypeParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandLowFrequencyParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandHighFrequencyParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandDynamicsModeParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandThresholdParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandRatioParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandKneeParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandAttackParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandReleaseParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandRangeParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandDetectorParameters {};
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inputGainSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGainSmoothed { 1.0f };
@@ -97,6 +113,10 @@ private:
     strata::BandModel bands;
     strata::SpectrumAnalyser spectrumAnalyser;
     std::array<strata::StaticEQBand, strata::BandModel::maxBands> staticEqBands;
+    std::array<strata::RegionDynamicsBand, strata::BandModel::maxBands> regionDynamicsBands;
+    std::array<juce::AudioBuffer<float>, strata::BandModel::maxBands> regionBandBuffers;
+    juce::AudioBuffer<float> regionInputBuffer;
+    juce::AudioBuffer<float> untouchedBuffer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessor)
 };

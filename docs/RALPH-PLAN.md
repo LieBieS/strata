@@ -226,6 +226,8 @@ perf recorded. Human checkpoint: does it feel Pro-Q class for static work.**
 - Pass: gain error < 0.1 dB at reference points incl. knee region.
 
 ### T023 - One region band end to end
+**Status: COMPLETE**
+
 - Deliverable: region band compressing in min-phase mode: extraction ->
   detector -> gain computer -> band gain. Feed sine burst, measure gain
   reduction.

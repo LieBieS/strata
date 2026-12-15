@@ -106,6 +106,17 @@ StrataAudioProcessor::StrataAudioProcessor()
         bandShapeParameters[index] = parameters.getRawParameterValue(prefix + "Shape");
         bandSlopeParameters[index] = parameters.getRawParameterValue(prefix + "Slope");
         bandDynamicRangeParameters[index] = parameters.getRawParameterValue(prefix + "DynamicRange");
+        bandTypeParameters[index] = parameters.getRawParameterValue(prefix + "Type");
+        bandLowFrequencyParameters[index] = parameters.getRawParameterValue(prefix + "LowFrequency");
+        bandHighFrequencyParameters[index] = parameters.getRawParameterValue(prefix + "HighFrequency");
+        bandDynamicsModeParameters[index] = parameters.getRawParameterValue(prefix + "DynamicsMode");
+        bandThresholdParameters[index] = parameters.getRawParameterValue(prefix + "Threshold");
+        bandRatioParameters[index] = parameters.getRawParameterValue(prefix + "Ratio");
+        bandKneeParameters[index] = parameters.getRawParameterValue(prefix + "Knee");
+        bandAttackParameters[index] = parameters.getRawParameterValue(prefix + "Attack");
+        bandReleaseParameters[index] = parameters.getRawParameterValue(prefix + "Release");
+        bandRangeParameters[index] = parameters.getRawParameterValue(prefix + "Range");
+        bandDetectorParameters[index] = parameters.getRawParameterValue(prefix + "Detector");
     }
 }
 
@@ -160,6 +171,47 @@ juce::AudioProcessorValueTreeState::ParameterLayout StrataAudioProcessor::create
             juce::ParameterID(prefix + "DynamicRange", 1), name + " Dynamic Range",
             juce::NormalisableRange<float>(-18.0f, 18.0f, 0.1f), 0.0f,
             juce::AudioParameterFloatAttributes().withLabel("dB")));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "Type", 1), name + " Type",
+            juce::StringArray { "Point", "Region" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "LowFrequency", 1), name + " Low Frequency", bandFrequencyRange, 20.0f,
+            juce::AudioParameterFloatAttributes().withLabel("Hz")));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "HighFrequency", 1), name + " High Frequency", bandFrequencyRange, 20000.0f,
+            juce::AudioParameterFloatAttributes().withLabel("Hz")));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "DynamicsMode", 1), name + " Dynamics Mode",
+            juce::StringArray { "Off", "DynEQ", "Full" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "Threshold", 1), name + " Threshold",
+            juce::NormalisableRange<float>(-60.0f, 0.0f, 0.1f), -24.0f,
+            juce::AudioParameterFloatAttributes().withLabel("dB")));
+        auto ratioRange = juce::NormalisableRange<float>(0.25f, 20.0f);
+        ratioRange.setSkewForCentre(4.0f);
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "Ratio", 1), name + " Ratio", ratioRange, 4.0f));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "Knee", 1), name + " Knee",
+            juce::NormalisableRange<float>(0.0f, 24.0f, 0.1f), 6.0f,
+            juce::AudioParameterFloatAttributes().withLabel("dB")));
+        auto attackRange = juce::NormalisableRange<float>(0.1f, 100.0f);
+        attackRange.setSkewForCentre(10.0f);
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "Attack", 1), name + " Attack", attackRange, 10.0f,
+            juce::AudioParameterFloatAttributes().withLabel("ms")));
+        auto releaseRange = juce::NormalisableRange<float>(10.0f, 2000.0f);
+        releaseRange.setSkewForCentre(100.0f);
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "Release", 1), name + " Release", releaseRange, 100.0f,
+            juce::AudioParameterFloatAttributes().withLabel("ms")));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "Range", 1), name + " Range",
+            juce::NormalisableRange<float>(0.0f, 60.0f, 0.1f), 60.0f,
+            juce::AudioParameterFloatAttributes().withLabel("dB")));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "Detector", 1), name + " Detector",
+            juce::StringArray { "Peak", "RMS" }, 0));
     }
 
     return { layout.begin(), layout.end() };
@@ -237,6 +289,17 @@ void StrataAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     }
 
     dryBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+    regionInputBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+    untouchedBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+
+    for (auto& buffer : regionBandBuffers)
+        buffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+
+    for (auto& band : regionDynamicsBands)
+    {
+        band.prepare(sampleRate, smoothingSeconds);
+        band.reset();
+    }
 }
 
 void StrataAudioProcessor::releaseResources()
@@ -250,6 +313,28 @@ bool StrataAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
         return false;
 
     return layouts.getMainOutputChannelSet() == layouts.getMainInputChannelSet();
+}
+
+strata::RegionDynamicsSettings StrataAudioProcessor::regionSettingsForBand(int index) const noexcept
+{
+    const auto slot = static_cast<std::size_t>(index);
+    strata::RegionDynamicsSettings settings;
+    settings.lowFrequencyHz = bandLowFrequencyParameters[slot]->load(std::memory_order_relaxed);
+    settings.highFrequencyHz = bandHighFrequencyParameters[slot]->load(std::memory_order_relaxed);
+    settings.lowSlopeDbPerOctave = slopeFromParameter(bandSlopeParameters[slot]->load(std::memory_order_relaxed));
+    settings.highSlopeDbPerOctave = settings.lowSlopeDbPerOctave;
+    settings.staticGainDb = bandGainParameters[slot]->load(std::memory_order_relaxed);
+    settings.thresholdDb = bandThresholdParameters[slot]->load(std::memory_order_relaxed);
+    settings.ratio = bandRatioParameters[slot]->load(std::memory_order_relaxed);
+    settings.kneeDb = bandKneeParameters[slot]->load(std::memory_order_relaxed);
+    settings.attackMs = bandAttackParameters[slot]->load(std::memory_order_relaxed);
+    settings.releaseMs = bandReleaseParameters[slot]->load(std::memory_order_relaxed);
+    settings.rangeDb = bandRangeParameters[slot]->load(std::memory_order_relaxed);
+    settings.detectorMode = juce::roundToInt(bandDetectorParameters[slot]->load(std::memory_order_relaxed)) == 1
+                            ? strata::DetectorMode::rms
+                            : strata::DetectorMode::peak;
+    settings.dynamicsEnabled = juce::roundToInt(bandDynamicsModeParameters[slot]->load(std::memory_order_relaxed)) == 2;
+    return settings;
 }
 
 void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -296,9 +381,75 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     if (midSideActive)
         encodeMidSide(buffer);
 
+    auto hasActiveRegion = false;
+
+    for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
+    {
+        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto isRegion = juce::roundToInt(bandTypeParameters[index]->load(std::memory_order_relaxed)) == 1;
+
+        if (active && isRegion)
+        {
+            hasActiveRegion = true;
+            break;
+        }
+    }
+
+    if (hasActiveRegion)
+    {
+        const auto numChannels = juce::jmin(buffer.getNumChannels(), regionInputBuffer.getNumChannels());
+        const auto numSamples = juce::jmin(buffer.getNumSamples(), regionInputBuffer.getNumSamples());
+
+        for (int channel = 0; channel < numChannels; ++channel)
+        {
+            regionInputBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
+            untouchedBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
+        }
+
+        buffer.clear();
+
+        for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
+        {
+            const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+            const auto isRegion = juce::roundToInt(bandTypeParameters[index]->load(std::memory_order_relaxed)) == 1;
+
+            if (! active || ! isRegion)
+                continue;
+
+            auto& regionBand = regionDynamicsBands[index];
+            auto& regionBuffer = regionBandBuffers[index];
+            regionBand.setSettings(regionSettingsForBand(static_cast<int>(index)));
+            regionBand.extractBlock(regionInputBuffer, regionBuffer, numSamples);
+
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                auto* untouched = untouchedBuffer.getWritePointer(channel);
+                const auto* extracted = regionBuffer.getReadPointer(channel);
+
+                for (int sample = 0; sample < numSamples; ++sample)
+                    untouched[sample] -= extracted[sample];
+            }
+
+            regionBand.processBlock(regionBuffer, numSamples);
+
+            for (int channel = 0; channel < numChannels; ++channel)
+                buffer.addFrom(channel, 0, regionBuffer, channel, 0, numSamples);
+        }
+
+        for (int channel = 0; channel < numChannels; ++channel)
+            buffer.addFrom(channel, 0, untouchedBuffer, channel, 0, numSamples);
+    }
+
     for (std::size_t index = 0; index < staticEqBands.size(); ++index)
     {
         const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto isRegion = juce::roundToInt(bandTypeParameters[index]->load(std::memory_order_relaxed)) == 1;
+
+        if (isRegion)
+        {
+            staticEqBands[index].processBlock(buffer, false);
+            continue;
+        }
 
         if (! active)
         {
@@ -558,6 +709,23 @@ void StrataAudioProcessor::endBandGesture(int index)
     for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange" })
         if (auto* parameter = bandParameter(index, suffix))
             parameter->endChangeGesture();
+}
+
+
+float StrataAudioProcessor::getRegionGainReductionDb(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(regionDynamicsBands.size()))
+        return 0.0f;
+
+    return regionDynamicsBands[static_cast<std::size_t>(index)].getCurrentGainReductionDb();
+}
+
+float StrataAudioProcessor::getRegionEnvelopeDb(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(regionDynamicsBands.size()))
+        return -100.0f;
+
+    return regionDynamicsBands[static_cast<std::size_t>(index)].getCurrentEnvelopeDb();
 }
 
 bool StrataAudioProcessor::hasEditor() const

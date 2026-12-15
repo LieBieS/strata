@@ -8,6 +8,7 @@
 #include "dsp/crossover/RegionExtractionFilter.h"
 #include "dsp/dynamics/EnvelopeDetector.h"
 #include "dsp/dynamics/GainComputer.h"
+#include "dsp/dynamics/RegionDynamicsBand.h"
 #include "ui/display/SpectrumDisplayComponent.h"
 #include "ui/panels/ControlStripComponent.h"
 
@@ -918,6 +919,107 @@ private:
 };
 
 
+
+
+bool setHostedParameter(juce::AudioProcessor& processor, const char* id, float value)
+{
+    auto* parameter = findParameter(processor, id);
+
+    if (parameter == nullptr)
+        return false;
+
+    auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter);
+
+    if (ranged == nullptr)
+        return false;
+
+    parameter->setValueNotifyingHost(ranged->convertTo0to1(value));
+    return true;
+}
+
+bool configureRegionCompressor(juce::AudioProcessor& processor, float ratio)
+{
+    return setHostedParameter(processor, "band0Type", 1.0f)
+           && setHostedParameter(processor, "band0LowFrequency", 100.0f)
+           && setHostedParameter(processor, "band0HighFrequency", 1000.0f)
+           && setHostedParameter(processor, "band0Slope", 3.0f)
+           && setHostedParameter(processor, "band0DynamicsMode", 2.0f)
+           && setHostedParameter(processor, "band0Threshold", -20.0f)
+           && setHostedParameter(processor, "band0Ratio", ratio)
+           && setHostedParameter(processor, "band0Knee", 0.0f)
+           && setHostedParameter(processor, "band0Attack", 0.1f)
+           && setHostedParameter(processor, "band0Release", 2000.0f)
+           && setHostedParameter(processor, "band0Range", 60.0f)
+           && setHostedParameter(processor, "band0Detector", 0.0f);
+}
+
+bool testRegionComp()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr || ! configureRegionCompressor(*processor, 4.0f))
+    {
+        std::fprintf(stderr, "region-comp: failed to configure processor\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+    const auto measured = measureProcessorMagnitude(*processor, 316.227766);
+
+    const auto measuredDb = juce::Decibels::gainToDecibels(measured);
+    const auto inputDb = 0.0;
+    const auto expectedDb = (-20.0 + (inputDb + 20.0) / 4.0) - inputDb;
+    const auto errorDb = std::abs(measuredDb - expectedDb);
+    processor->releaseResources();
+
+    if (errorDb > 0.2)
+    {
+        std::fprintf(stderr,
+                     "region-comp: measured %.4f dB predicted %.4f dB error %.4f dB\n",
+                     measuredDb, expectedDb, errorDb);
+        return false;
+    }
+
+    return true;
+}
+
+bool testUntouchedPassthrough()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr || ! configureRegionCompressor(*processor, 1.0f))
+    {
+        std::fprintf(stderr, "untouched-passthrough: failed to configure processor\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+    juce::AudioBuffer<float> input(channels, blockSize);
+    fillDeterministicInput(input);
+    juce::AudioBuffer<float> output;
+    output.makeCopyOf(input, true);
+    juce::MidiBuffer midi;
+    processor->processBlock(output, midi);
+    processor->releaseResources();
+
+    auto maximumDifference = 0.0f;
+
+    for (int channel = 0; channel < channels; ++channel)
+        for (int sample = 0; sample < blockSize; ++sample)
+            maximumDifference = std::max(maximumDifference,
+                                         std::abs(output.getSample(channel, sample)
+                                                  - input.getSample(channel, sample)));
+
+    if (maximumDifference > 0.00001f)
+    {
+        std::fprintf(stderr, "untouched-passthrough: maximum difference %.8f\n", maximumDifference);
+        return false;
+    }
+
+    return true;
+}
+
+
 struct ReconstructionNetwork
 {
     void reset()
@@ -1355,6 +1457,8 @@ constexpr TestCase testCases[] = {
     { "processor-shapes", testProcessorShapes },
     { "zipper", testZipper },
     { "analyser", testAnalyser },
+    { "region-comp", testRegionComp },
+    { "untouched-passthrough", testUntouchedPassthrough },
     { "lr-reconstruction", testLrReconstruction },
     { "detector", testDetector },
     { "gain-computer", testGainComputer },
