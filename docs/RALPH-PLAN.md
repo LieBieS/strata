@@ -108,6 +108,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
 ## PHASE 2 - STATIC EQ
 
 ### T010 - TPT bell filter
+**Status: COMPLETE**
+
 - Deliverable: TPT/Zavalishin bell filter class, double coefficients, float
   samples, allocation-free coefficient update. Unit test vs analytic
   magnitude response.

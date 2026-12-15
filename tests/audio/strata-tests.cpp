@@ -1,6 +1,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "engine/BandModel.h"
+#include "dsp/filters/TPTFilter.h"
 
 #include <array>
 #include <atomic>
@@ -333,6 +334,112 @@ bool testBandLifecycle()
     return true;
 }
 
+
+double measureTptMagnitude(strata::TPTBellFilter& filter, double frequencyHz)
+{
+    filter.reset();
+
+    constexpr int totalSamples = 96000;
+    constexpr int measurementStart = totalSamples / 2;
+    constexpr double pi = juce::MathConstants<double>::pi;
+
+    double sinSum = 0.0;
+    double cosSum = 0.0;
+    int measuredSamples = 0;
+
+    for (int sampleIndex = 0; sampleIndex < totalSamples; ++sampleIndex)
+    {
+        const auto phase = 2.0 * pi * frequencyHz * static_cast<double>(sampleIndex) / sampleRate;
+        const auto input = std::sin(phase);
+        const auto output = filter.processSample(static_cast<float>(input));
+
+        if (sampleIndex >= measurementStart)
+        {
+            sinSum += static_cast<double>(output) * std::sin(phase);
+            cosSum += static_cast<double>(output) * std::cos(phase);
+            ++measuredSamples;
+        }
+    }
+
+    return 2.0 * std::sqrt(sinSum * sinSum + cosSum * cosSum)
+           / static_cast<double>(measuredSamples);
+}
+
+double analyticBellMagnitude(double frequencyHz,
+                             double centreFrequencyHz,
+                             double q,
+                             double gainDb)
+{
+    constexpr double pi = juce::MathConstants<double>::pi;
+    const auto frequencyRatio = std::tan(pi * frequencyHz / sampleRate)
+                                / std::tan(pi * centreFrequencyHz / sampleRate);
+    const auto centreGain = std::pow(10.0, gainDb / 20.0);
+    const auto realDenominator = 1.0 - frequencyRatio * frequencyRatio;
+    const auto imaginaryDenominator = frequencyRatio / q;
+    const auto denominatorMagnitudeSquared = realDenominator * realDenominator
+                                             + imaginaryDenominator * imaginaryDenominator;
+    const auto bandReal = imaginaryDenominator * imaginaryDenominator
+                          / denominatorMagnitudeSquared;
+    const auto bandImaginary = imaginaryDenominator * realDenominator
+                               / denominatorMagnitudeSquared;
+    const auto responseReal = 1.0 + (centreGain - 1.0) * bandReal;
+    const auto responseImaginary = -(centreGain - 1.0) * bandImaginary;
+
+    return std::sqrt(responseReal * responseReal + responseImaginary * responseImaginary);
+}
+
+bool testTptBell()
+{
+    struct Case
+    {
+        double centreFrequencyHz;
+        double q;
+        double gainDb;
+    };
+
+    constexpr Case cases[] = {
+        { 1000.0, 1.4, 6.0 },
+        { 1000.0, 2.5, -6.0 },
+        { 120.0, 0.8, 9.0 },
+    };
+
+    constexpr double testFrequencies[] = {
+        20.0, 50.0, 100.0, 200.0, 500.0,
+        1000.0, 2000.0, 5000.0, 10000.0, 20000.0
+    };
+
+    for (const auto& testCase : cases)
+    {
+        strata::TPTBellFilter filter;
+        filter.prepare(sampleRate);
+        filter.setParameters(static_cast<float>(testCase.centreFrequencyHz),
+                             static_cast<float>(testCase.q),
+                             static_cast<float>(testCase.gainDb));
+
+        for (const auto frequencyHz : testFrequencies)
+        {
+            const auto measured = measureTptMagnitude(filter, frequencyHz);
+            const auto expected = analyticBellMagnitude(frequencyHz,
+                                                        testCase.centreFrequencyHz,
+                                                        testCase.q,
+                                                        testCase.gainDb);
+            const auto errorDb = std::abs(juce::Decibels::gainToDecibels(measured)
+                                          - juce::Decibels::gainToDecibels(expected));
+
+            if (errorDb >= 0.1)
+            {
+                std::fprintf(stderr,
+                             "tpt-bell: fc=%.1f q=%.2f gain=%.1f f=%.1f expected %.6f measured %.6f error %.5f dB\n",
+                             testCase.centreFrequencyHz, testCase.q, testCase.gainDb,
+                             frequencyHz, expected, measured, errorDb);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 struct TestCase
 {
     std::string_view name;
@@ -343,6 +450,7 @@ constexpr TestCase testCases[] = {
     { "passthrough", testPassthrough },
     { "global-params", testGlobalParams },
     { "band-lifecycle", testBandLifecycle },
+    { "tpt-bell", testTptBell },
 };
 }
 
