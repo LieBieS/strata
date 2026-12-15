@@ -29,9 +29,17 @@ public:
         updateCoefficients();
     }
 
+    void setAutoRelease(bool enabled) noexcept
+    {
+        autoReleaseEnabled = enabled;
+    }
+
     void reset() noexcept
     {
         envelope = 0.0;
+        shortAverage = 0.0;
+        longAverage = 0.0;
+        transientMeasure = 0.0;
     }
 
     float processSample(float input) noexcept
@@ -39,7 +47,26 @@ public:
         const auto detected = mode == DetectorMode::rms
                               ? static_cast<double>(input) * static_cast<double>(input)
                               : std::abs(static_cast<double>(input));
-        const auto coefficient = detected > envelope ? attackCoefficient : releaseCoefficient;
+        auto effectiveReleaseCoefficient = releaseCoefficient;
+
+        if (autoReleaseEnabled)
+        {
+            shortAverage += shortAverageCoefficient * (detected - shortAverage);
+            longAverage += longAverageCoefficient * (detected - longAverage);
+
+            const auto activity = shortAverage / std::max(1.0e-9, longAverage);
+            const auto rawTransient = std::clamp((activity - 1.25) * 0.75, 0.0, 1.0);
+            transientMeasure = rawTransient > transientMeasure
+                             ? rawTransient
+                             : rawTransient + transientDecayCoefficient * (transientMeasure - rawTransient);
+
+            const auto fastReleaseMs = std::clamp(releaseMs * 0.25, 1.0, 2000.0);
+            const auto slowReleaseMs = std::clamp(releaseMs * 4.0, 1.0, 2000.0);
+            const auto effectiveReleaseMs = fastReleaseMs + (slowReleaseMs - fastReleaseMs) * (1.0 - transientMeasure);
+            effectiveReleaseCoefficient = std::exp(-1.0 / (sampleRate * effectiveReleaseMs / 1000.0));
+        }
+
+        const auto coefficient = detected > envelope ? attackCoefficient : effectiveReleaseCoefficient;
         envelope = detected + coefficient * (envelope - detected);
 
         if (mode == DetectorMode::rms)
@@ -53,6 +80,9 @@ private:
     {
         attackCoefficient = std::exp(-1.0 / (sampleRate * attackMs / 1000.0));
         releaseCoefficient = std::exp(-1.0 / (sampleRate * releaseMs / 1000.0));
+        shortAverageCoefficient = 1.0 - std::exp(-1.0 / (sampleRate * 0.010));
+        longAverageCoefficient = 1.0 - std::exp(-1.0 / (sampleRate * 0.200));
+        transientDecayCoefficient = std::exp(-1.0 / (sampleRate * 0.100));
     }
 
     double sampleRate = 48000.0;
@@ -60,7 +90,14 @@ private:
     double releaseMs = 100.0;
     double attackCoefficient = 0.0;
     double releaseCoefficient = 0.0;
+    double shortAverageCoefficient = 0.0;
+    double longAverageCoefficient = 0.0;
+    double transientDecayCoefficient = 0.0;
     double envelope = 0.0;
+    double shortAverage = 0.0;
+    double longAverage = 0.0;
+    double transientMeasure = 0.0;
+    bool autoReleaseEnabled = false;
     DetectorMode mode = DetectorMode::peak;
 };
 }

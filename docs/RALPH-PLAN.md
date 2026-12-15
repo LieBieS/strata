@@ -243,6 +243,8 @@ perf recorded. Human checkpoint: does it feel Pro-Q class for static work.**
   input within -100 dB.
 
 ### T025 - Program-dependent release + auto mode
+**Status: COMPLETE**
+
 - Deliverable: adaptive release blend. Test: program material releases
   faster on transients, slower on sustained - qualitative numeric bounds.
 - Verify: `./build/tests/strata-tests --testcase=auto-release`

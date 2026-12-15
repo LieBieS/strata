@@ -103,6 +103,7 @@ private:
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandKneeParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandAttackParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandReleaseParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandAutoReleaseParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandRangeParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandDetectorParameters {};
 

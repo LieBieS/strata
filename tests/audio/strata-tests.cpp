@@ -1135,6 +1135,51 @@ bool testDetector()
     return true;
 }
 
+
+double measureDetectorReleaseAfterTone(strata::EnvelopeDetector& detector, double toneSeconds)
+{
+    detector.reset();
+    detector.setParameters(strata::DetectorMode::peak, 0.1, 100.0);
+    detector.setAutoRelease(true);
+
+    const auto toneSamples = static_cast<int>(toneSeconds * sampleRate);
+
+    for (int sample = 0; sample < toneSamples; ++sample)
+        detector.processSample(1.0f);
+
+    for (int sample = 0; sample < static_cast<int>(sampleRate); ++sample)
+    {
+        const auto envelope = detector.processSample(0.0f);
+
+        if (envelope <= 0.37f)
+            return static_cast<double>(sample) / sampleRate * 1000.0;
+    }
+
+    return -1.0;
+}
+
+bool testAutoRelease()
+{
+    strata::EnvelopeDetector detector;
+    detector.prepare(sampleRate);
+
+    const auto transientReleaseMs = measureDetectorReleaseAfterTone(detector, 0.010);
+    const auto sustainedReleaseMs = measureDetectorReleaseAfterTone(detector, 0.500);
+
+    if (transientReleaseMs < 0.0 || sustainedReleaseMs < 0.0
+        || transientReleaseMs > sustainedReleaseMs * 0.5
+        || transientReleaseMs > 60.0
+        || sustainedReleaseMs < 150.0)
+    {
+        std::fprintf(stderr,
+                     "auto-release: transient %.3f ms sustained %.3f ms\n",
+                     transientReleaseMs, sustainedReleaseMs);
+        return false;
+    }
+
+    return true;
+}
+
 bool testGainComputer()
 {
     struct Case
@@ -1461,6 +1506,7 @@ constexpr TestCase testCases[] = {
     { "untouched-passthrough", testUntouchedPassthrough },
     { "lr-reconstruction", testLrReconstruction },
     { "detector", testDetector },
+    { "auto-release", testAutoRelease },
     { "gain-computer", testGainComputer },
     { "display-smoke", testDisplaySmoke },
     { "interaction", testInteractionModel },

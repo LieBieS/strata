@@ -115,6 +115,7 @@ StrataAudioProcessor::StrataAudioProcessor()
         bandKneeParameters[index] = parameters.getRawParameterValue(prefix + "Knee");
         bandAttackParameters[index] = parameters.getRawParameterValue(prefix + "Attack");
         bandReleaseParameters[index] = parameters.getRawParameterValue(prefix + "Release");
+        bandAutoReleaseParameters[index] = parameters.getRawParameterValue(prefix + "AutoRelease");
         bandRangeParameters[index] = parameters.getRawParameterValue(prefix + "Range");
         bandDetectorParameters[index] = parameters.getRawParameterValue(prefix + "Detector");
     }
@@ -205,6 +206,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout StrataAudioProcessor::create
         layout.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID(prefix + "Release", 1), name + " Release", releaseRange, 100.0f,
             juce::AudioParameterFloatAttributes().withLabel("ms")));
+        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID(prefix + "AutoRelease", 1), name + " Auto Release", false));
         layout.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID(prefix + "Range", 1), name + " Range",
             juce::NormalisableRange<float>(0.0f, 60.0f, 0.1f), 60.0f,
@@ -329,6 +332,7 @@ strata::RegionDynamicsSettings StrataAudioProcessor::regionSettingsForBand(int i
     settings.kneeDb = bandKneeParameters[slot]->load(std::memory_order_relaxed);
     settings.attackMs = bandAttackParameters[slot]->load(std::memory_order_relaxed);
     settings.releaseMs = bandReleaseParameters[slot]->load(std::memory_order_relaxed);
+    settings.autoRelease = bandAutoReleaseParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
     settings.rangeDb = bandRangeParameters[slot]->load(std::memory_order_relaxed);
     settings.detectorMode = juce::roundToInt(bandDetectorParameters[slot]->load(std::memory_order_relaxed)) == 1
                             ? strata::DetectorMode::rms

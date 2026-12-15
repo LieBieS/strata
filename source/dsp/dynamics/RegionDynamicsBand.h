@@ -31,6 +31,7 @@ struct RegionDynamicsSettings
     float attackMs = 10.0f;
     float releaseMs = 100.0f;
     float rangeDb = 60.0f;
+    bool autoRelease = false;
     DetectorMode detectorMode = DetectorMode::peak;
     bool dynamicsEnabled = false;
 };
@@ -61,6 +62,7 @@ public:
                                settings.highSlopeDbPerOctave);
 
         detector.setParameters(settings.detectorMode, settings.attackMs, settings.releaseMs);
+        detector.setAutoRelease(settings.autoRelease);
         staticGainSmoothed.setTargetValue(juce::Decibels::decibelsToGain(settings.staticGainDb));
     }
 
