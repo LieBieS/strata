@@ -6,6 +6,7 @@
 #include "dsp/filters/TPTShapeFilter.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
 #include "dsp/crossover/RegionExtractionFilter.h"
+#include "dsp/dynamics/EnvelopeDetector.h"
 #include "ui/display/SpectrumDisplayComponent.h"
 #include "ui/panels/ControlStripComponent.h"
 
@@ -976,6 +977,61 @@ bool testLrReconstruction()
     return true;
 }
 
+bool testDetector()
+{
+    constexpr auto attackMs = 10.0;
+    constexpr auto releaseMs = 100.0;
+    strata::EnvelopeDetector detector;
+    detector.prepare(sampleRate);
+    detector.setParameters(strata::DetectorMode::peak, attackMs, releaseMs);
+
+    auto measureAttack = [&]
+    {
+        detector.reset();
+        constexpr int maximumSamples = 48000;
+
+        for (int sample = 0; sample < maximumSamples; ++sample)
+        {
+            const auto envelope = detector.processSample(1.0f);
+
+            if (envelope >= 0.63f)
+                return static_cast<double>(sample) / sampleRate * 1000.0;
+        }
+
+        return -1.0;
+    };
+
+    auto measureRelease = [&]
+    {
+        detector.reset();
+
+        for (int sample = 0; sample < 48000; ++sample)
+            detector.processSample(1.0f);
+
+        for (int sample = 0; sample < 48000; ++sample)
+        {
+            const auto envelope = detector.processSample(0.0f);
+
+            if (envelope <= 0.37f)
+                return static_cast<double>(sample) / sampleRate * 1000.0;
+        }
+
+        return -1.0;
+    };
+
+    const auto measuredAttack = measureAttack();
+    const auto measuredRelease = measureRelease();
+
+    if (measuredAttack < 0.0 || std::abs(measuredAttack - attackMs) > attackMs * 0.05
+        || measuredRelease < 0.0 || std::abs(measuredRelease - releaseMs) > releaseMs * 0.05)
+    {
+        std::fprintf(stderr, "detector: attack %.4f ms release %.4f ms\n", measuredAttack, measuredRelease);
+        return false;
+    }
+
+    return true;
+}
+
 bool testDisplaySmoke()
 {
     const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
@@ -1247,6 +1303,7 @@ constexpr TestCase testCases[] = {
     { "zipper", testZipper },
     { "analyser", testAnalyser },
     { "lr-reconstruction", testLrReconstruction },
+    { "detector", testDetector },
     { "display-smoke", testDisplaySmoke },
     { "interaction", testInteractionModel },
     { "control-strip", testControlStrip },

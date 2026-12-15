@@ -210,6 +210,8 @@ perf recorded. Human checkpoint: does it feel Pro-Q class for static work.**
 - Pass: reconstruction error < 0.1 dB 20 Hz - 20 kHz.
 
 ### T021 - Envelope detector
+**Status: COMPLETE**
+
 - Deliverable: peak/RMS detector, attack/release ballistics in dB domain,
   double precision state. Test vs analytic step response.
 - Verify: `./build/tests/strata-tests --testcase=detector`
