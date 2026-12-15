@@ -54,6 +54,8 @@ lands - never loosened.
 - Pass: exit 0, no warnings, VST3 artefact exists.
 
 ### T002 - pluginval clean
+**Status: COMPLETE**
+
 - Deliverable: pluginval run against the built VST3, script
   `scripts/validate.sh` wrapping it.
 - Verify: `scripts/validate.sh`
