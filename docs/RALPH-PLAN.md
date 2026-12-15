@@ -80,6 +80,8 @@ lands - never loosened.
 - Pass: bit-identical output.
 
 ### T005 - Parameter infrastructure
+**Status: COMPLETE**
+
 - Deliverable: APVTS with global params (input gain, output gain, dry/wet,
   mode, msencode). Atomic cached pointers read in processBlock.
   Test: input gain +6 dB measured in output within 0.01 dB.
