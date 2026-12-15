@@ -361,8 +361,17 @@ int main(int argc, char* argv[])
 
     if (requested.empty())
     {
-        std::fprintf(stderr, "usage: strata-tests --testcase=<name>\n");
-        return 2;
+        auto allPassed = true;
+
+        for (const auto& testCase : testCases)
+        {
+            const auto passed = testCase.run();
+            std::printf("%s %.*s\n", passed ? "PASS" : "FAIL",
+                        static_cast<int>(testCase.name.size()), testCase.name.data());
+            allPassed = allPassed && passed;
+        }
+
+        return allPassed ? 0 : 1;
     }
 
     for (const auto& testCase : testCases)

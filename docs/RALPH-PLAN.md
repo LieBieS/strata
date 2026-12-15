@@ -100,8 +100,8 @@ lands - never loosened.
 - Pass: band add/remove during render produces no crash, no glitch in output
   continuity beyond -60 dBFS click measurement.
 
-**Phase 1 exit: T001-T006 all green in one run of scripts/validate.sh +
-strata-tests + strata-bench.**
+**Phase 1 exit: COMPLETE - T001-T006 all green in one run of
+scripts/validate.sh + strata-tests + strata-bench.**
 
 ---
 
