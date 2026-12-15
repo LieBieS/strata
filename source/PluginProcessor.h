@@ -50,16 +50,17 @@ private:
     std::atomic<float>* dryWetParameter = nullptr;
     std::atomic<float>* modeParameter = nullptr;
     std::atomic<float>* msEncodeParameter = nullptr;
-    std::atomic<float>* band0FrequencyParameter = nullptr;
-    std::atomic<float>* band0GainParameter = nullptr;
-    std::atomic<float>* band0QParameter = nullptr;
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandActiveParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandFrequencyParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandGainParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandQParameters {};
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inputGainSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGainSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> wetSmoothed { 1.0f };
     juce::AudioBuffer<float> dryBuffer;
     strata::BandModel bands;
-    strata::StaticEQBand band0;
+    std::array<strata::StaticEQBand, strata::BandModel::maxBands> staticEqBands;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessor)
 };

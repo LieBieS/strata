@@ -32,8 +32,17 @@ public:
 
     void setTargetValues(float frequencyHz, float q, float gainDb) noexcept
     {
-        frequencySmoothed.setTargetValue(frequencyHz);
-        qSmoothed.setTargetValue(q);
+        if (! requiresProcessing())
+        {
+            frequencySmoothed.setCurrentAndTargetValue(frequencyHz);
+            qSmoothed.setCurrentAndTargetValue(q);
+        }
+        else
+        {
+            frequencySmoothed.setTargetValue(frequencyHz);
+            qSmoothed.setTargetValue(q);
+        }
+
         gainSmoothed.setTargetValue(gainDb);
     }
 
@@ -43,18 +52,52 @@ public:
                || ! juce::approximatelyEqual(gainSmoothed.getTargetValue(), 0.0f);
     }
 
-    void processBlock(juce::AudioBuffer<float>& buffer) noexcept
+    void processUnityBypass() noexcept
     {
+        if (! statesAreClean)
+            resetStates();
+    }
+
+    void processBlock(juce::AudioBuffer<float>& buffer, bool active) noexcept
+    {
+        if (! active)
+        {
+            if (! wasInactive)
+            {
+                wasInactive = true;
+                resetStates();
+            }
+
+            return;
+        }
+
+        if (wasInactive)
+        {
+            wasInactive = false;
+            snapToTargets();
+            resetStates();
+        }
+
         const auto numSamples = buffer.getNumSamples();
 
         if (! requiresProcessing())
         {
-            frequencySmoothed.skip(numSamples);
-            qSmoothed.skip(numSamples);
-            gainSmoothed.skip(numSamples);
-            resetStates();
+            if (frequencySmoothed.isSmoothing())
+                frequencySmoothed.skip(numSamples);
+
+            if (qSmoothed.isSmoothing())
+                qSmoothed.skip(numSamples);
+
+            if (gainSmoothed.isSmoothing())
+                gainSmoothed.skip(numSamples);
+
+            if (! statesAreClean)
+                resetStates();
+
             return;
         }
+
+        statesAreClean = false;
 
         const auto numChannels = std::min(buffer.getNumChannels(), maximumChannels);
 
@@ -95,9 +138,23 @@ public:
     {
         for (auto& state : states)
             state.reset();
+
+        statesAreClean = true;
     }
 
 private:
+    void snapToTargets() noexcept
+    {
+        frequencySmoothed.setCurrentAndTargetValue(frequencySmoothed.getTargetValue());
+        qSmoothed.setCurrentAndTargetValue(qSmoothed.getTargetValue());
+        gainSmoothed.setCurrentAndTargetValue(gainSmoothed.getTargetValue());
+        coefficients.setParameters(frequencySmoothed.getTargetValue(),
+                                   qSmoothed.getTargetValue(),
+                                   gainSmoothed.getTargetValue());
+    }
+
+    bool wasInactive = false;
+    bool statesAreClean = true;
     TPTBellCoefficients coefficients;
     std::array<TPTBellState, maximumChannels> states;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> frequencySmoothed { 1000.0f };

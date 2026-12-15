@@ -143,6 +143,8 @@ scripts/validate.sh + strata-tests + strata-bench.**
 - Pass: no sample-to-sample discontinuity above -60 dBFS equivalent.
 
 ### T014 - 32 bands + skip-work
+**Status: COMPLETE**
+
 - Deliverable: all 32 slots processing; inactive/unity bands skipped.
   Bench comparison: 0 vs 32 active flat bands.
 - Verify: `./build/tests/strata-bench`
