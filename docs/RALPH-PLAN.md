@@ -40,6 +40,8 @@ lands - never loosened.
 ## PHASE 1 - FOUNDATION
 
 ### T001 - Project skeleton
+**Status: COMPLETE**
+
 - Deliverable: CMake project fetching JUCE 8 (pinned tag), VST3 + Standalone
   targets, passthrough plugin (input copied to output), warnings-as-errors
   (-Wall -Wextra -Werror).

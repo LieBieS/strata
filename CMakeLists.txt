@@ -1,0 +1,66 @@
+cmake_minimum_required(VERSION 3.22)
+
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 12.0)
+endif()
+
+project(Strata VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(FetchContent)
+include(cmake/CompilerWarnings.cmake)
+
+FetchContent_Declare(
+    JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG 8.0.18-security
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(JUCE)
+
+juce_add_plugin(Strata
+    COMPANY_NAME "Strata Audio"
+    BUNDLE_ID com.strataaudio.strata
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    PLUGIN_MANUFACTURER_CODE StAu
+    PLUGIN_CODE Stra
+    FORMATS VST3 Standalone
+    PRODUCT_NAME "Strata"
+)
+
+juce_generate_juce_header(Strata)
+
+target_sources(Strata
+    PRIVATE
+        source/PluginProcessor.cpp
+        source/PluginEditor.cpp
+)
+
+target_compile_definitions(Strata
+    PUBLIC
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+)
+
+target_link_libraries(Strata
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags
+)
+
+foreach(target IN ITEMS Strata Strata_VST3 Strata_Standalone)
+    strata_enable_warnings(${target})
+endforeach()
