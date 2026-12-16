@@ -36,7 +36,7 @@ float centreFrequency(const strata::BandVisualState& band)
 void drawDashedVertical(juce::Graphics& graphics, float x, float top, float bottom, float dash = 5.0f)
 {
     for (float y = top; y < bottom; y += dash * 2.0f)
-        graphics.drawLine(x, y, x, std::min(y + dash, bottom), 1.0f);
+        graphics.drawLine(x, y, x, std::min(y + dash, bottom), 1.6f);
 }
 
 juce::Path responsePath(juce::Rectangle<float> bounds, std::function<double(double)> response)
@@ -152,7 +152,9 @@ float SpectrumDisplayComponent::yToDecibels(float y, juce::Rectangle<float> boun
 
 juce::Rectangle<float> SpectrumDisplayComponent::getPlotBounds() const noexcept
 {
-    return getLocalBounds().toFloat().reduced(8.0f, 8.0f);
+    const auto bounds = getLocalBounds().toFloat();
+    return { bounds.getX() + 40.0f, bounds.getY() + 24.0f,
+             bounds.getRight() - 20.0f, bounds.getBottom() - 40.0f };
 }
 
 juce::Rectangle<float> SpectrumDisplayComponent::blobBounds(const BandVisualState& band) const noexcept
@@ -164,12 +166,12 @@ juce::Rectangle<float> SpectrumDisplayComponent::blobBounds(const BandVisualStat
                                 && band.shape != TPTShape::bandPass;
     const auto x = frequencyToX(centreFrequency(band), bounds);
     const auto y = decibelsToY(usesGainHandle ? band.gainDb : 0.0f, bounds);
-    return juce::Rectangle<float>(18.0f, 18.0f).withCentre({ x, y });
+    return juce::Rectangle<float>(30.0f, 30.0f).withCentre({ x, y });
 }
 
 int SpectrumDisplayComponent::hitTestBand(juce::Point<float> position) const
 {
-    constexpr float hitRadius = 13.0f;
+    constexpr float hitRadius = 17.0f;
     auto bestDistanceSquared = hitRadius * hitRadius;
     auto bestIndex = -1;
 
@@ -313,21 +315,14 @@ juce::Colour SpectrumDisplayComponent::bandColour(int index) noexcept
 
 void SpectrumDisplayComponent::paint(juce::Graphics& graphics)
 {
-    auto bounds = getLocalBounds().toFloat();
-    graphics.fillAll(juce::Colour(0xff0d151b));
-
-    graphics.setColour(juce::Colour(0xff101b23));
-    graphics.fillRoundedRectangle(bounds, 7.0f);
-
-    bounds = bounds.reduced(8.0f, 8.0f);
+    auto bounds = getPlotBounds();
+    graphics.fillAll(juce::Colour(0xff131820));
     drawSpectrum(graphics, bounds);
     drawGrid(graphics, bounds);
     drawBands(graphics, bounds);
     drawFrequencyReadouts(graphics, bounds);
+    drawLegend(graphics);
     drawRubberBand(graphics);
-
-    graphics.setColour(juce::Colour(0x33000000));
-    graphics.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 7.0f, 1.0f);
 }
 
 void SpectrumDisplayComponent::mouseDown(const juce::MouseEvent& event)
@@ -904,21 +899,25 @@ void SpectrumDisplayComponent::textEditorFocusLost(juce::TextEditor& editor)
 
 void SpectrumDisplayComponent::drawGrid(juce::Graphics& graphics, juce::Rectangle<float> bounds) const
 {
-    const auto gridColour = juce::Colour(0xff243541).withAlpha(0.36f);
-    const auto zeroColour = juce::Colour(0xff4a626f).withAlpha(0.48f);
-    const auto labelColour = juce::Colour(0xff627987).withAlpha(0.72f);
+    const auto gridColour = juce::Colours::white.withAlpha(0.045f);
+    const auto zeroColour = juce::Colours::white.withAlpha(0.10f);
+    const auto labelColour = juce::Colours::white.withAlpha(0.30f);
 
-    graphics.setFont(juce::Font { juce::FontOptions(10.0f) });
+    graphics.setFont(juce::Font { juce::FontOptions(8.5f) });
 
     for (const auto frequencyHz : gridFrequencies)
     {
         const auto x = frequencyToX(frequencyHz, bounds);
         graphics.setColour(gridColour);
         graphics.drawVerticalLine(juce::roundToInt(x), bounds.getY(), bounds.getBottom());
-        graphics.setColour(labelColour);
-        graphics.drawText(frequencyLabel(frequencyHz),
-                          juce::Rectangle<float>(x - 18.0f, bounds.getBottom() - 14.0f, 36.0f, 12.0f),
-                          juce::Justification::centred, false);
+
+        if (frequencyHz == 100.0f || frequencyHz == 1000.0f || frequencyHz == 10000.0f)
+        {
+            graphics.setColour(labelColour);
+            graphics.drawText(frequencyLabel(frequencyHz),
+                              juce::Rectangle<float>(x - 18.0f, bounds.getBottom() + 5.0f, 36.0f, 11.0f),
+                              juce::Justification::centred, false);
+        }
     }
 
     for (const auto decibels : gridDecibels)
@@ -929,10 +928,11 @@ void SpectrumDisplayComponent::drawGrid(juce::Graphics& graphics, juce::Rectangl
 
         graphics.setColour(labelColour);
         graphics.drawText((decibels > 0.0f ? "+" : "") + juce::String(static_cast<int>(decibels)),
-                          juce::Rectangle<float>(bounds.getX() + 2.0f, y - 11.0f, 24.0f, 10.0f),
+                          juce::Rectangle<float>(bounds.getX() + 5.0f, y - 5.0f, 24.0f, 10.0f),
                           juce::Justification::left, false);
     }
 }
+
 
 void SpectrumDisplayComponent::drawSpectrum(juce::Graphics& graphics, juce::Rectangle<float> bounds) const
 {
@@ -974,10 +974,15 @@ void SpectrumDisplayComponent::drawSpectrum(juce::Graphics& graphics, juce::Rect
     spectrumFill.lineTo(bounds.getX(), bounds.getBottom());
     spectrumFill.closeSubPath();
 
-    graphics.setColour(juce::Colour(0xff204f5c).withAlpha(0.24f));
+    juce::ColourGradient spectrumGradient(juce::Colour(0x3850a0b4),
+                                          bounds.getX(), bounds.getY(),
+                                          juce::Colour(0x0550a0b4),
+                                          bounds.getX(), bounds.getBottom(),
+                                          false);
+    graphics.setGradientFill(spectrumGradient);
     graphics.fillPath(spectrumFill);
-    graphics.setColour(juce::Colour(0xff4e93a2).withAlpha(0.22f));
-    graphics.strokePath(spectrumLine, juce::PathStrokeType(1.1f));
+    graphics.setColour(juce::Colour(0xff5fc8e8).withAlpha(0.52f));
+    graphics.strokePath(spectrumLine, juce::PathStrokeType(1.35f));
 }
 
 std::span<const BandVisualState> SpectrumDisplayComponent::collectBandStates(BandStates& states) const
@@ -1100,8 +1105,9 @@ void SpectrumDisplayComponent::drawBandCurve(juce::Graphics& graphics,
         graphics.fillPath(fillBetween(bounds, staticResponse, liveResponse));
     }
 
-    graphics.setColour(colour.withAlpha((band.muted ? 0.36f : 0.84f) * stateAlpha));
-    graphics.strokePath(curve, juce::PathStrokeType(1.45f));
+    const auto selected = interactionController != nullptr && interactionController->isBandSelected(index);
+    graphics.setColour(colour.withAlpha((band.muted ? 0.38f : 0.86f) * stateAlpha));
+    graphics.strokePath(curve, juce::PathStrokeType(dense ? 1.2f : selected ? 2.5f : 2.1f));
 
     if (dynamicsVisible(band))
     {
@@ -1110,8 +1116,8 @@ void SpectrumDisplayComponent::drawBandCurve(juce::Graphics& graphics,
             return shapeMagnitudeDb(band.shape, frequencyHz, band.frequencyHz, band.q,
                                     liveGainDb(band), band.slopeDbPerOctave, sampleRate);
         };
-        graphics.setColour(juce::Colours::white.withAlpha(0.86f * stateAlpha));
-        graphics.strokePath(responsePath(bounds, liveResponse), juce::PathStrokeType(dense ? 1.15f : 1.8f));
+        graphics.setColour(juce::Colours::white.withAlpha(0.90f * stateAlpha));
+        graphics.strokePath(responsePath(bounds, liveResponse), juce::PathStrokeType(dense ? 1.9f : selected ? 3.4f : 2.8f));
     }
 }
 
@@ -1161,17 +1167,18 @@ void SpectrumDisplayComponent::drawRegionBand(juce::Graphics& graphics,
         graphics.fillPath(fillBetween(bounds, staticResponse, liveResponse));
     }
 
-    graphics.setColour(colour.withAlpha(0.40f * stateAlpha));
-    drawDashedVertical(graphics, lowX, bounds.getY(), bounds.getBottom());
-    drawDashedVertical(graphics, highX, bounds.getY(), bounds.getBottom());
+    const auto selected = interactionController != nullptr && interactionController->isBandSelected(index);
+    graphics.setColour(colour.withAlpha(0.58f * stateAlpha));
+    drawDashedVertical(graphics, lowX, bounds.getY(), bounds.getBottom(), 4.0f);
+    drawDashedVertical(graphics, highX, bounds.getY(), bounds.getBottom(), 4.0f);
 
-    graphics.setColour(colour.withAlpha((band.muted ? 0.38f : 0.88f) * stateAlpha));
-    graphics.strokePath(responsePath(bounds, staticResponse), juce::PathStrokeType(dense ? 1.0f : 1.65f));
+    graphics.setColour(colour.withAlpha((band.muted ? 0.40f : 0.90f) * stateAlpha));
+    graphics.strokePath(responsePath(bounds, staticResponse), juce::PathStrokeType(dense ? 1.2f : selected ? 3.2f : 2.4f));
 
     if (dynamicsVisible(band))
     {
-        graphics.setColour(juce::Colours::white.withAlpha(0.90f * stateAlpha));
-        graphics.strokePath(responsePath(bounds, liveResponse), juce::PathStrokeType(dense ? 1.0f : 1.65f));
+        graphics.setColour(juce::Colours::white.withAlpha(0.92f * stateAlpha));
+        graphics.strokePath(responsePath(bounds, liveResponse), juce::PathStrokeType(dense ? 1.4f : selected ? 3.4f : 2.8f));
     }
 }
 
@@ -1208,7 +1215,7 @@ void SpectrumDisplayComponent::drawCompositeCurve(juce::Graphics& graphics,
     };
 
     graphics.setColour(juce::Colour(0xffe7eef1).withAlpha(0.78f));
-    graphics.strokePath(responsePath(bounds, totalResponse), juce::PathStrokeType(1.15f));
+    graphics.strokePath(responsePath(bounds, totalResponse), juce::PathStrokeType(1.8f));
 }
 
 juce::String SpectrumDisplayComponent::routingTag(int routing)
@@ -1267,7 +1274,7 @@ void SpectrumDisplayComponent::drawBandBlob(juce::Graphics& graphics,
     graphics.drawEllipse(outer.reduced(0.7f), selected ? 2.6f : 2.0f);
 
     graphics.setColour(juce::Colour(0xffeef6f6).withAlpha(stateAlpha));
-    graphics.setFont(juce::Font { juce::FontOptions(9.5f, juce::Font::bold) });
+    graphics.setFont(juce::Font { juce::FontOptions(10.5f, juce::Font::bold) });
     graphics.drawText(juce::String(index + 1), outer, juce::Justification::centred, false);
 
     if (band.saturationEnabled)
@@ -1344,6 +1351,65 @@ void SpectrumDisplayComponent::drawFrequencyReadouts(juce::Graphics& graphics, j
         graphics.setColour(juce::Colour(0xffaac0ca));
         graphics.drawText(formatFrequency(value), area, juce::Justification::centred, false);
     }
+}
+
+
+void SpectrumDisplayComponent::drawLegend(juce::Graphics& graphics) const
+{
+    BandStates stateStorage {};
+    const auto states = collectBandStates(stateStorage);
+    juce::String regionNumbers;
+    juce::String pointNumbers;
+
+    for (std::size_t index = 0; index < states.size(); ++index)
+    {
+        const auto& band = states[index];
+
+        if (! band.active)
+            continue;
+
+        auto& numbers = band.isRegion ? regionNumbers : pointNumbers;
+
+        if (! numbers.isEmpty())
+            numbers += " ";
+
+        numbers += juce::String(static_cast<int>(index) + 1);
+    }
+
+    if (regionNumbers.isEmpty() && pointNumbers.isEmpty())
+        return;
+
+    const auto drawLine = [&graphics, this](const juce::String& numbers,
+                                            const juce::String& label,
+                                            float y)
+    {
+        auto x = static_cast<float>(getWidth()) - 158.0f;
+        const auto width = 148.0f;
+        const auto height = 11.0f;
+
+        const auto numbersFont = juce::Font { juce::FontOptions(9.0f, juce::Font::bold) };
+        graphics.setFont(numbersFont);
+        const auto numbersWidth = juce::GlyphArrangement::getStringWidth(numbersFont, numbers);
+        graphics.setColour(juce::Colour(0xff8593a5));
+        graphics.drawText(numbers,
+                          juce::Rectangle<float>(x, y, numbersWidth + 2.0f, height),
+                          juce::Justification::centredLeft, false);
+
+        graphics.setFont(juce::Font { juce::FontOptions(9.0f) });
+        graphics.setColour(juce::Colour(0xff4d5a6b));
+        graphics.drawText(label,
+                          juce::Rectangle<float>(x + numbersWidth + 5.0f, y,
+                                                width - numbersWidth - 5.0f, height),
+                          juce::Justification::centredLeft, false);
+    };
+
+    auto lineY = 8.0f;
+
+    if (! regionNumbers.isEmpty())
+        drawLine(regionNumbers, "REGION BANDS · STRATA", lineY);
+
+    if (! pointNumbers.isEmpty())
+        drawLine(pointNumbers, "POINT EQ BANDS · LINES", lineY + 13.0f);
 }
 
 void SpectrumDisplayComponent::drawRubberBand(juce::Graphics& graphics) const

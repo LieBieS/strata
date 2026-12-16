@@ -67,7 +67,7 @@ public:
                                    double sampleRate) noexcept;
     static juce::Colour bandColour(int index) noexcept;
 
-    static constexpr float minimumFrequencyHz = 10.0f;
+    static constexpr float minimumFrequencyHz = 20.0f;
     static constexpr float maximumFrequencyHz = 40000.0f;
     static constexpr float displayRangeDb = 12.0f;
 
@@ -102,6 +102,7 @@ private:
                       int index,
                       bool dimmed) const;
     void drawFrequencyReadouts(juce::Graphics& graphics, juce::Rectangle<float> bounds) const;
+    void drawLegend(juce::Graphics& graphics) const;
     void drawRubberBand(juce::Graphics& graphics) const;
     void showBandMenu(int index, juce::Point<float> position);
     void applyFrequencyEditor();

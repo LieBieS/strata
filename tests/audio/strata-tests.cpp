@@ -13,8 +13,8 @@
 #include "dsp/saturation/BandSaturationProcessor.h"
 #include "ui/display/SpectrumDisplayComponent.h"
 #include "ui/panels/ControlStripComponent.h"
-#include "ui/panels/HeaderBarComponent.h"
-#include "ui/panels/BottomBarComponent.h"
+#include "ui/chrome/HeaderBarComponent.h"
+#include "ui/chrome/BottomBarComponent.h"
 #include "engine/PresetManager.h"
 #include "engine/WorkflowController.h"
 

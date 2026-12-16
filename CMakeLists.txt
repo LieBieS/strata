@@ -43,10 +43,11 @@ target_sources(Strata
         source/PluginEditor.cpp
         source/engine/BandModel.cpp
         source/engine/PresetManager.cpp
+        source/ui/StrataLookAndFeel.cpp
         source/ui/display/SpectrumDisplayComponent.cpp
         source/ui/panels/ControlStripComponent.cpp
-        source/ui/panels/HeaderBarComponent.cpp
-        source/ui/panels/BottomBarComponent.cpp
+        source/ui/chrome/HeaderBarComponent.cpp
+        source/ui/chrome/BottomBarComponent.cpp
 )
 
 target_compile_definitions(Strata
@@ -128,3 +129,32 @@ set_target_properties(strata-tests PROPERTIES
 
 add_dependencies(strata-tests Strata)
 strata_enable_warnings(strata-tests)
+
+juce_add_console_app(strata-render
+    PRODUCT_NAME strata-render
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE
+)
+
+target_sources(strata-render PRIVATE tests/ui/strata-render.cpp)
+target_include_directories(strata-render PRIVATE source)
+
+target_link_libraries(strata-render
+    PRIVATE
+        $<TARGET_FILE:Strata>
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags
+)
+
+set_target_properties(strata-render PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests"
+)
+
+add_dependencies(strata-render Strata)
+strata_enable_warnings(strata-render)

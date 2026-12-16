@@ -293,11 +293,13 @@ StrataAudioProcessor::StrataAudioProcessor()
 
     for (std::size_t index = 0; index < strata::BandModel::maxBands; ++index)
     {
-        const std::array<std::pair<const char*, BandParameterKind>, 4> mirrored {
+        const std::array<std::pair<const char*, BandParameterKind>, 6> mirrored {
             std::pair { "Active", BandParameterKind::active },
             std::pair { "Gain", BandParameterKind::gain },
             std::pair { "Shape", BandParameterKind::shape },
-            std::pair { "Type", BandParameterKind::type }
+            std::pair { "Type", BandParameterKind::type },
+            std::pair { "DynamicsMode", BandParameterKind::dynamicsMode },
+            std::pair { "SaturationEnabled", BandParameterKind::latency }
         };
 
         for (const auto& [suffix, kind] : mirrored)
@@ -531,13 +533,22 @@ void StrataAudioProcessor::refreshCachedBandBits() noexcept
         updateCachedBandBits(index);
 }
 
-bool StrataAudioProcessor::usesAnyDynamics() const noexcept
+bool StrataAudioProcessor::usesAnyDynamics(int changedBandIndex,
+                                           BandParameterKind changedKind,
+                                           float changedValue) const noexcept
 {
     for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
     {
-        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
-        const auto dynamicsEnabled = juce::roundToInt(bandDynamicsModeParameters[index]->load(std::memory_order_relaxed)) != 0;
+        const auto isChangedBand = static_cast<int>(index) == changedBandIndex;
+        const auto activeValue = isChangedBand && changedKind == BandParameterKind::active
+                                 ? changedValue
+                                 : bandActiveParameters[index]->load(std::memory_order_relaxed);
+        const auto dynamicsModeValue = isChangedBand && changedKind == BandParameterKind::dynamicsMode
+                                       ? changedValue
+                                       : bandDynamicsModeParameters[index]->load(std::memory_order_relaxed);
         const auto bypassed = bandBypassParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto active = activeValue >= 0.5f;
+        const auto dynamicsEnabled = juce::roundToInt(dynamicsModeValue) != 0;
 
         if (active && dynamicsEnabled && ! bypassed)
             return true;
@@ -546,13 +557,22 @@ bool StrataAudioProcessor::usesAnyDynamics() const noexcept
     return false;
 }
 
-bool StrataAudioProcessor::usesAnySaturation() const noexcept
+bool StrataAudioProcessor::usesAnySaturation(int changedBandIndex,
+                                             BandParameterKind changedKind,
+                                             float changedValue) const noexcept
 {
     for (std::size_t index = 0; index < saturationProcessors.size(); ++index)
     {
-        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
-        const auto enabled = bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto isChangedBand = static_cast<int>(index) == changedBandIndex;
+        const auto activeValue = isChangedBand && changedKind == BandParameterKind::active
+                                 ? changedValue
+                                 : bandActiveParameters[index]->load(std::memory_order_relaxed);
+        const auto enabledValue = isChangedBand && changedKind == BandParameterKind::latency
+                                  ? changedValue
+                                  : bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed);
         const auto bypassed = bandBypassParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto active = activeValue >= 0.5f;
+        const auto enabled = enabledValue >= 0.5f;
 
         if (active && enabled && ! bypassed)
             return true;
@@ -580,7 +600,7 @@ int StrataAudioProcessor::linearLatencySamplesForTaps(int numTaps) const noexcep
 
 int StrataAudioProcessor::latencySamplesForConfiguration(bool linearPhase, int taps) const noexcept
 {
-    return lookaheadLatencySamples + preparedSaturationLatencySamples
+    return lookaheadLatencySamples + preparedSaturationLatencySamples.load(std::memory_order_relaxed)
            + (linearPhase ? linearLatencySamplesForTaps(taps) : 0);
 }
 
@@ -592,7 +612,9 @@ void StrataAudioProcessor::commitModeTransition() noexcept
     modeTransitionCommitted = true;
 }
 
-void StrataAudioProcessor::refreshLatencyConfiguration()
+void StrataAudioProcessor::refreshLatencyConfiguration(int changedBandIndex,
+                                                       BandParameterKind changedKind,
+                                                       float changedValue)
 {
     const auto rate = preparedSampleRate > 0.0 ? preparedSampleRate : getSampleRate();
 
@@ -600,8 +622,13 @@ void StrataAudioProcessor::refreshLatencyConfiguration()
         return;
 
     maximumDynamicsLookaheadSamples = static_cast<int>(std::lround(rate * 0.02));
-    lookaheadLatencySamples = usesAnyDynamics() ? maximumDynamicsLookaheadSamples : 0;
-    preparedSaturationLatencySamples = usesAnySaturation() ? strata::BandSaturationProcessor::maximumLatencySamples : 0;
+    lookaheadLatencySamples = usesAnyDynamics(changedBandIndex, changedKind, changedValue)
+                              ? maximumDynamicsLookaheadSamples
+                              : 0;
+    preparedSaturationLatencySamples.store(usesAnySaturation(changedBandIndex, changedKind, changedValue)
+                                           ? strata::BandSaturationProcessor::maximumLatencySamples
+                                           : 0,
+                                           std::memory_order_relaxed);
 
     if (modeTransitionPosition < 0)
         setLatencySamples(latencySamplesForConfiguration(currentProcessingMode == 1, currentLinearPhaseTaps));
@@ -1019,6 +1046,7 @@ void StrataAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     pointReferenceBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
     saturationProcessedBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
     saturationReferenceBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    saturationDeltaBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
 
     for (auto& buffer : regionBandBuffers)
         buffer.setSize(processingChannels, samplesPerBlock, false, false, true);
@@ -1035,7 +1063,7 @@ void StrataAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     modeTransitionCommitted = true;
     modeCrossfadeSamples = juce::jmin(samplesPerBlock, juce::jmax(32, static_cast<int>(std::lround(sampleRate * 0.005))));
     lookaheadLatencySamples = 0;
-    preparedSaturationLatencySamples = 0;
+    preparedSaturationLatencySamples.store(0, std::memory_order_relaxed);
     refreshLatencyConfiguration();
 
     const auto maximumLatencySamples = maximumDynamicsLookaheadSamples
@@ -1086,6 +1114,10 @@ void StrataAudioProcessor::parameterValueChanged(int parameterIndex, float newVa
     const auto* parameter = parametersByIndex[static_cast<std::size_t>(parameterIndex)];
     const auto denormalisedValue = parameter != nullptr ? parameter->convertFrom0to1(newValue) : newValue;
     updateCachedBandBits(bandIndex, kind, denormalisedValue);
+
+    if (kind == BandParameterKind::active || kind == BandParameterKind::type
+        || kind == BandParameterKind::dynamicsMode || kind == BandParameterKind::latency)
+        refreshLatencyConfiguration(bandIndex, kind, denormalisedValue);
 }
 
 void StrataAudioProcessor::parameterGestureChanged(int, bool)
@@ -1172,7 +1204,10 @@ strata::RegionDynamicsSettings StrataAudioProcessor::regionSettingsForBand(int i
     settings.externalSidechain = juce::roundToInt(bandSidechainParameters[slot]->load(std::memory_order_relaxed)) == 1;
 
     if (bandLimiterParameters[slot]->load(std::memory_order_relaxed) >= 0.5f)
+    {
         settings.ratio = std::numeric_limits<float>::infinity();
+        settings.direction = strata::DynamicsDirection::downward;
+    }
 
     settings.linearPhaseTaps = currentLinearPhaseTaps > 0 ? currentLinearPhaseTaps : 2049;
     return settings;
@@ -1210,7 +1245,10 @@ strata::PointDynamicsSettings StrataAudioProcessor::pointSettingsForBand(int ind
     settings.externalSidechain = juce::roundToInt(bandSidechainParameters[slot]->load(std::memory_order_relaxed)) == 1;
 
     if (bandLimiterParameters[slot]->load(std::memory_order_relaxed) >= 0.5f)
+    {
         settings.ratio = std::numeric_limits<float>::infinity();
+        settings.direction = strata::DynamicsDirection::downward;
+    }
 
     return settings;
 }
@@ -1253,7 +1291,13 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     const auto targetProcessingMode = usesLinearPhaseMode() ? 1 : 0;
     const auto targetLinearPhaseTaps = linearPhaseTapsFromParameter();
 
-    if (targetProcessingMode != pendingProcessingMode || targetLinearPhaseTaps != pendingLinearPhaseTaps)
+    if (targetProcessingMode == 0 && currentProcessingMode == 0 && modeTransitionPosition < 0)
+    {
+        pendingProcessingMode = 0;
+        pendingLinearPhaseTaps = targetLinearPhaseTaps;
+        currentLinearPhaseTaps = targetLinearPhaseTaps;
+    }
+    else if (targetProcessingMode != pendingProcessingMode || targetLinearPhaseTaps != pendingLinearPhaseTaps)
     {
         pendingProcessingMode = targetProcessingMode;
         pendingLinearPhaseTaps = targetLinearPhaseTaps;
@@ -1273,12 +1317,11 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     const auto linearPhaseActive = currentProcessingMode == 1;
     const auto linearLatencySamples = linearPhaseActive ? linearLatencySamplesForTaps(currentLinearPhaseTaps) : 0;
-    const auto saturationLatencySamples = preparedSaturationLatencySamples;
+    const auto saturationLatencySamples = preparedSaturationLatencySamples.load(std::memory_order_relaxed);
     const auto totalLatencySamples = getLatencySamples();
 
     const auto activeBandBits = cachedActiveBandBits.load(std::memory_order_relaxed);
     const auto regionBandBits = cachedRegionBandBits.load(std::memory_order_relaxed);
-    auto externalSidechainRequested = false;
     auto regionSoloActive = false;
     auto pointSoloActive = false;
     auto auditionActive = false;
@@ -1295,9 +1338,6 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         const auto soloed = bandSoloParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
         const auto isRegion = (regionBandBits & bit) != 0;
 
-        externalSidechainRequested = externalSidechainRequested
-                                     || (dynamicsEnabled && ! bypassed
-                                         && juce::roundToInt(bandSidechainParameters[index]->load(std::memory_order_relaxed)) == 1);
         auditionActive = auditionActive || (dynamicsEnabled && ! bypassed
                                             && bandAuditionParameters[index]->load(std::memory_order_relaxed) >= 0.5f);
 
@@ -1314,7 +1354,7 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                                             && sidechainBus->isEnabled()
                                             && getChannelCountOfBus(true, 1) > 0;
 
-    if (externalSidechainRequested && externalSidechainAvailable)
+    if (externalSidechainAvailable)
     {
         auto sidechainBuffer = getBusBuffer(buffer, true, 1);
         const auto sidechainChannels = sidechainBuffer.getNumChannels();
@@ -1352,7 +1392,7 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         regionSourceBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, numSamples);
 
     if (auditionActive)
-        auditionBuffer.clear(0, 0, numSamples);
+        auditionBuffer.clear(0, numSamples);
 
     if (soloActive)
         for (int channel = 0; channel < numChannels; ++channel)
@@ -1473,9 +1513,19 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
             if (saturationActive)
             {
-                saturation.processBlock(regionBuffer, untouchedBuffer,
+                for (int channel = 0; channel < numChannels; ++channel)
+                {
+                    auto* delta = saturationDeltaBuffer.getWritePointer(channel);
+                    const auto* processed = regionBuffer.getReadPointer(channel);
+                    const auto* unprocessed = untouchedBuffer.getReadPointer(channel);
+
+                    for (int sample = 0; sample < numSamples; ++sample)
+                        delta[sample] = processed[sample] - unprocessed[sample];
+                }
+
+                saturation.processBlock(regionBuffer, regionBuffer,
                                         saturationProcessedBuffer, saturationReferenceBuffer,
-                                        numSamples);
+                                        numSamples, &saturationDeltaBuffer);
 
                 for (int channel = 0; channel < numChannels; ++channel)
                 {
@@ -1658,9 +1708,19 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
         if (saturationActive)
         {
-            saturation.processBlock(*processingBuffer, pointReferenceBuffer,
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                auto* delta = saturationDeltaBuffer.getWritePointer(channel);
+                const auto* processed = processingBuffer->getReadPointer(channel);
+                const auto* unprocessed = pointReferenceBuffer.getReadPointer(channel);
+
+                for (int sample = 0; sample < numSamples; ++sample)
+                    delta[sample] = processed[sample] - unprocessed[sample];
+            }
+
+            saturation.processBlock(*processingBuffer, *processingBuffer,
                                     saturationProcessedBuffer, saturationReferenceBuffer,
-                                    numSamples);
+                                    numSamples, &saturationDeltaBuffer);
 
             for (int channel = 0; channel < numChannels; ++channel)
             {
@@ -2068,7 +2128,9 @@ void StrataAudioProcessor::setBandDynamicsControl(int index, const char* control
     static constexpr const char* controls[] = {
         "DynamicsMode", "Threshold", "Ratio", "Knee", "Attack", "Release", "Range",
         "DynamicRange", "Detector", "Lookahead", "Routing", "AutoRelease", "Direction",
-        "Sidechain", "OutputGain", "Audition", "Mute", "Solo", "Bypass", "Limiter"
+        "Sidechain", "OutputGain", "Audition", "Mute", "Solo", "Bypass", "Limiter",
+        "SaturationEnabled", "SaturationModel", "SaturationDrive", "SaturationMix",
+        "SaturationOversampling"
     };
 
     for (const auto* suffix : controls)
@@ -2079,7 +2141,8 @@ void StrataAudioProcessor::setBandDynamicsControl(int index, const char* control
                 || juce::String(control) == "Mute"
                 || juce::String(control) == "Solo"
                 || juce::String(control) == "Bypass"
-                || juce::String(control) == "Limiter")
+                || juce::String(control) == "Limiter"
+                || juce::String(control) == "SaturationEnabled")
                 setBandParameterNormalised(index, suffix, value >= 0.5f ? 1.0f : 0.0f);
             else
                 setBandParameterValue(index, suffix, value);

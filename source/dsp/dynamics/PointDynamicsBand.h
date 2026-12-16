@@ -187,6 +187,14 @@ public:
                                      currentSettings.slopeDbPerOctave);
         }
 
+        if (filterParametersFixed && currentSettings.dynamicsMode == 2)
+        {
+            for (auto& filter : dynamicExtractors)
+                configureDetectorFilter(filter,
+                                        frequencySmoothed.getTargetValue(),
+                                        qSmoothed.getTargetValue());
+        }
+
         for (int sample = 0; sample < numSamples; ++sample)
         {
             auto dynamicGainDb = 0.0;
@@ -249,7 +257,10 @@ public:
                     else
                     {
                         auto& extractor = dynamicExtractors[static_cast<std::size_t>(channel)];
-                        configureDetectorFilter(extractor);
+
+                        if (! filterParametersFixed)
+                            configureDetectorFilter(extractor, frequencyHz, q);
+
                         const auto extracted = extractor.processSample(input);
                         output += (fullDynamicsGain - 1.0f) * extracted;
                     }
@@ -261,6 +272,12 @@ public:
 
         if (numSamples > 0)
             pushMeterReading(meteredGainReductionDb, latestEnvelopeDb);
+    }
+
+    void resetAudioStates() noexcept
+    {
+        for (auto& filter : audioFilters)
+            filter.reset();
     }
 
     void resetStates() noexcept
@@ -337,13 +354,22 @@ private:
         detector.setAutoRelease(settings.autoRelease || settings.dynamicsMode == 1);
     }
 
-    void configureDetectorFilter(TPTShapeFilter& filter) noexcept
+    void configureDetectorFilter(TPTShapeFilter& filter,
+                                 float frequencyHz,
+                                 float q) noexcept
     {
         filter.setParameters(detectorShapeForBand(currentSettings.shape),
-                             frequencySmoothed.getTargetValue(),
-                             currentSettings.shape == TPTShape::bell ? qSmoothed.getTargetValue() : 0.7071f,
+                             frequencyHz,
+                             currentSettings.shape == TPTShape::bell ? q : 0.7071f,
                              0.0f,
                              12);
+    }
+
+    void configureDetectorFilter(TPTShapeFilter& filter) noexcept
+    {
+        configureDetectorFilter(filter,
+                                frequencySmoothed.getTargetValue(),
+                                qSmoothed.getTargetValue());
     }
 
     float readDetectorInput(const juce::AudioBuffer<float>& detectorBuffer,

@@ -48,6 +48,7 @@ public:
 
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
+    juce::AudioProcessorValueTreeState& getParameterState() noexcept { return parameters; }
 
     int addBand(const strata::BandSpec& spec) override;
     bool removeBand(int index) override;
@@ -135,7 +136,9 @@ private:
         active,
         gain,
         shape,
-        type
+        type,
+        dynamicsMode,
+        latency
     };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -152,9 +155,15 @@ private:
                               BandParameterKind changedKind = BandParameterKind::none,
                               float changedValue = 0.0f) noexcept;
     void refreshCachedBandBits() noexcept;
-    void refreshLatencyConfiguration();
-    bool usesAnyDynamics() const noexcept;
-    bool usesAnySaturation() const noexcept;
+    void refreshLatencyConfiguration(int changedBandIndex = -1,
+                                     BandParameterKind changedKind = BandParameterKind::none,
+                                     float changedValue = 0.0f);
+    bool usesAnyDynamics(int changedBandIndex = -1,
+                         BandParameterKind changedKind = BandParameterKind::none,
+                         float changedValue = 0.0f) const noexcept;
+    bool usesAnySaturation(int changedBandIndex = -1,
+                           BandParameterKind changedKind = BandParameterKind::none,
+                           float changedValue = 0.0f) const noexcept;
     bool usesLinearPhaseMode() const noexcept;
     int linearPhaseTapsFromParameter() const noexcept;
     int linearLatencySamplesForTaps(int taps) const noexcept;
@@ -256,6 +265,7 @@ private:
     juce::AudioBuffer<float> pointReferenceBuffer;
     juce::AudioBuffer<float> saturationProcessedBuffer;
     juce::AudioBuffer<float> saturationReferenceBuffer;
+    juce::AudioBuffer<float> saturationDeltaBuffer;
     std::array<strata::BandSaturationProcessor, strata::BandModel::maxBands> saturationProcessors;
     strata::IntegerBlockDelayLine lookaheadDelayLine;
     strata::IntegerBlockDelayLine sidechainDelayLine;
@@ -278,7 +288,7 @@ private:
     std::atomic<float> cpuLoadPercentage { 0.0f };
     int maximumDynamicsLookaheadSamples = 0;
     int lookaheadLatencySamples = 0;
-    int preparedSaturationLatencySamples = 0;
+    std::atomic<int> preparedSaturationLatencySamples { 0 };
     int currentProcessingMode = 0;
     int pendingProcessingMode = 0;
     int currentLinearPhaseTaps = 0;

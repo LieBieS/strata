@@ -30,7 +30,7 @@ public:
     int visibleDynamicsMode() const noexcept;
     juce::Slider& thresholdControl() noexcept { return thresholdSlider; }
 
-    static constexpr int preferredHeight = 150;
+    static constexpr int preferredHeight = 120;
 
 private:
     enum class AdjustmentKind
@@ -48,6 +48,9 @@ private:
     void applyShape(int shapeIndex);
     void applySlope(double slopeDbPerOctave);
     void applyDynamicsControl(const char* control, double value);
+    void applySaturationModel(int model);
+    void cycleOversamplingFactor();
+    void applyLimiter(bool enabled);
     void setupDynamicsSlider(juce::Slider& slider, juce::Label& label, const juce::String& text,
                              double minimum, double maximum, double interval, double resetValue);
     int countSelectedBands() const;
@@ -60,6 +63,7 @@ private:
     BandInteractionController& interactionController;
 
     juce::Label identityLabel;
+    juce::Label identityDetailLabel;
     juce::ComboBox shapeSelector;
     juce::Label shapeLabel;
     juce::Slider frequencySlider;
@@ -87,14 +91,29 @@ private:
     juce::Label kneeLabel;
     juce::Label rangeLabel;
     juce::Label grLabel;
+    juce::Label grValueLabel;
+    juce::Label saturationLabel;
+    std::array<juce::TextButton, 3> saturationModelButtons {
+        juce::TextButton("Clean"), juce::TextButton("Tube"), juce::TextButton("Tape")
+    };
+    juce::Slider driveSlider;
+    juce::Slider mixSlider;
+    juce::Slider outputSlider;
+    juce::Label driveLabel;
+    juce::Label mixLabel;
+    juce::Label outputLabel;
+    juce::TextButton oversamplingButton { "2x" };
+    juce::TextButton limiterButton { "LIM" };
     juce::ComboBox routingSelector;
     juce::ComboBox detectorSelector;
     juce::ComboBox lookaheadSelector;
     juce::Label routingLabel;
     juce::Label detectorLabel;
     juce::Label lookaheadLabel;
-    juce::TextButton autoReleaseButton { "AUTO REL" };
+    juce::TextButton autoReleaseButton { "AUTO" };
     juce::Rectangle<int> grMeterBounds;
+    std::array<juce::Rectangle<int>, 5> separatorBounds {};
+    int separatorCount = 0;
 
     bool updatingControls = false;
     int layoutSignature = -1;

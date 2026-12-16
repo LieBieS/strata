@@ -12,7 +12,7 @@ StrataAudioProcessorEditor::StrataAudioProcessorEditor(StrataAudioProcessor& aud
     addAndMakeVisible(spectrumDisplay);
     addAndMakeVisible(controlStrip);
     addAndMakeVisible(bottomBar);
-    setSize(1180, 680);
+    setSize(1180, 730);
     startTimerHz(30);
 }
 
@@ -23,7 +23,22 @@ StrataAudioProcessorEditor::~StrataAudioProcessorEditor()
 
 void StrataAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff0b1117));
+    g.fillAll(juce::Colour(0xff0f1217));
+
+    juce::ColourGradient topBezel(juce::Colour(0xff0f1217), 0.0f, 0.0f,
+                                  juce::Colour(0xff0d1014), 0.0f, 25.0f, false);
+    g.setGradientFill(topBezel);
+    g.fillRect(0, 0, getWidth(), 25);
+
+    juce::ColourGradient bottomBezel(juce::Colour(0xff080a0c), 0.0f, 705.0f,
+                                     juce::Colour(0xff0b0e11), 0.0f, 730.0f, false);
+    g.setGradientFill(bottomBezel);
+    g.fillRect(0, 705, getWidth(), 25);
+
+    g.setColour(juce::Colour(0xff1d242e));
+    g.drawHorizontalLine(67, 0.0f, static_cast<float>(getWidth()));
+    g.drawHorizontalLine(543, 0.0f, static_cast<float>(getWidth()));
+    g.drawHorizontalLine(664, 0.0f, static_cast<float>(getWidth()));
 }
 
 void StrataAudioProcessorEditor::timerCallback()
@@ -34,15 +49,12 @@ void StrataAudioProcessorEditor::timerCallback()
     spectrumDisplay.repaint();
     controlStrip.refresh();
     headerBar.refresh();
-    bottomBar.refresh();
 }
 
 void StrataAudioProcessorEditor::resized()
 {
-    auto area = getLocalBounds();
-    headerBar.setBounds(area.removeFromTop(strata::HeaderBarComponent::preferredHeight));
-    bottomBar.setBounds(area.removeFromBottom(strata::BottomBarComponent::preferredHeight));
-    auto stripArea = area.removeFromBottom(strata::ControlStripComponent::preferredHeight);
-    controlStrip.setBounds(stripArea.reduced(10, 4));
-    spectrumDisplay.setBounds(area.reduced(10, 6));
+    headerBar.setBounds(0, 25, getWidth(), 42);
+    spectrumDisplay.setBounds(0, 68, getWidth(), 475);
+    controlStrip.setBounds(0, 544, getWidth(), 120);
+    bottomBar.setBounds(0, 665, getWidth(), 40);
 }

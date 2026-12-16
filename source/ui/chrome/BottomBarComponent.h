@@ -6,7 +6,8 @@
 
 namespace strata
 {
-class BottomBarComponent final : public juce::Component
+class BottomBarComponent final : public juce::Component,
+                                 private juce::Timer
 {
 public:
     explicit BottomBarComponent(WorkflowController& controllerToUse);
@@ -16,10 +17,10 @@ public:
     void refresh();
 
     juce::ComboBox& modeControl() noexcept { return modeSelector; }
+    juce::ComboBox& domainControl() noexcept { return domainSelector; }
     juce::Slider& inputGainControl() noexcept { return inputGainSlider; }
     juce::Slider& outputGainControl() noexcept { return outputGainSlider; }
-    juce::Slider& dryWetControl() noexcept { return dryWetSlider; }
-    juce::ComboBox& domainControl() noexcept { return domainSelector; }
+    juce::Slider& dryWetControl() noexcept { return wetSlider; }
     juce::TextButton& analyserControl() noexcept { return analyserButton; }
     juce::TextButton& bypassControl() noexcept { return bypassButton; }
     juce::TextButton& gainMatchControl() noexcept { return gainMatchButton; }
@@ -27,25 +28,29 @@ public:
     juce::Label& cpuControl() noexcept { return cpuLabel; }
     juce::Label& oversamplingControl() noexcept { return oversamplingLabel; }
 
-    static constexpr int preferredHeight = 48;
+    static constexpr int preferredHeight = 40;
 
 private:
-    void setupGainSlider(juce::Slider& slider, const juce::String& suffix);
-    void setupComboBox(juce::ComboBox& box);
-    void setupButton(juce::TextButton& button);
+    void timerCallback() override;
+    void updatePlaybackControls();
+    void setupSlider(juce::Slider& slider, double minimum, double maximum,
+                     const juce::String& suffix, const juce::String& tooltip);
+    void setupButton(juce::TextButton& button, const juce::String& tooltip);
 
     WorkflowController& controller;
+
     juce::ComboBox modeSelector;
-    juce::Label oversamplingLabel;
-    juce::Slider inputGainSlider;
-    juce::Slider outputGainSlider;
-    juce::Slider dryWetSlider;
     juce::ComboBox domainSelector;
-    juce::TextButton analyserButton { "POST" };
+    juce::Label oversamplingLabel;
     juce::TextButton bypassButton { "BYP" };
     juce::TextButton gainMatchButton { "GM" };
+    juce::TextButton analyserButton { "POST" };
+    juce::Slider inputGainSlider;
+    juce::Slider outputGainSlider;
+    juce::Slider wetSlider;
     juce::Label latencyLabel;
     juce::Label cpuLabel;
+    juce::Rectangle<int> dividerBounds;
     bool updatingControls = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BottomBarComponent)

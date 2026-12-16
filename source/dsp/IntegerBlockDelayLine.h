@@ -2,6 +2,8 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <algorithm>
+
 namespace strata
 {
 class IntegerBlockDelayLine
@@ -22,8 +24,13 @@ public:
 
     void writeBlock(const juce::AudioBuffer<float>& input) noexcept
     {
+        writeBlock(input, input.getNumSamples());
+    }
+
+    void writeBlock(const juce::AudioBuffer<float>& input, int numSamplesToWrite) noexcept
+    {
         const auto numChannels = std::min(input.getNumChannels(), buffer.getNumChannels());
-        const auto numSamples = std::min(input.getNumSamples(), ringSize);
+        const auto numSamples = std::min(numSamplesToWrite, std::min(input.getNumSamples(), ringSize));
 
         for (int channel = 0; channel < numChannels; ++channel)
         {

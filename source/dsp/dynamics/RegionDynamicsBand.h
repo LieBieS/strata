@@ -137,35 +137,44 @@ public:
                                            detectorOutput.getNumSamples(),
                                            maximumNumSamples });
 
+        std::array<const float*, maximumChannels> audioSources {};
+        std::array<float*, maximumChannels> audioDestinations {};
+        std::array<const float*, maximumChannels> detectorSources {};
+        std::array<float*, maximumChannels> detectorDestinations {};
+        std::array<RegionExtractionFilter*, maximumChannels> audioExtractorsPtr {};
+        std::array<RegionExtractionFilter*, maximumChannels> detectorExtractorsPtr {};
+
         for (int channel = 0; channel < numChannels; ++channel)
         {
-            const auto* audioSource = audioInput.getReadPointer(channel);
-            auto* audioDestination = audioOutput.getWritePointer(channel);
-            const auto* detectorSource = detectorInput.getReadPointer(channel);
-            auto* detectorDestination = detectorOutput.getWritePointer(channel);
-            auto& audioExtractor = audioExtractors[static_cast<std::size_t>(channel)];
-            auto& detectorExtractor = detectorExtractors[static_cast<std::size_t>(channel)];
+            audioSources[static_cast<std::size_t>(channel)] = audioInput.getReadPointer(channel);
+            audioDestinations[static_cast<std::size_t>(channel)] = audioOutput.getWritePointer(channel);
+            detectorSources[static_cast<std::size_t>(channel)] = detectorInput.getReadPointer(channel);
+            detectorDestinations[static_cast<std::size_t>(channel)] = detectorOutput.getWritePointer(channel);
+            audioExtractorsPtr[static_cast<std::size_t>(channel)] = &audioExtractors[static_cast<std::size_t>(channel)];
+            detectorExtractorsPtr[static_cast<std::size_t>(channel)] = &detectorExtractors[static_cast<std::size_t>(channel)];
+        }
 
-            for (int sample = 0; sample < numSamples; ++sample)
+        for (int sample = 0; sample < numSamples; ++sample)
+        {
+            for (int channel = 0; channel < numChannels; ++channel)
             {
+                const auto channelIndex = static_cast<std::size_t>(channel);
+                const auto audioValue = audioSources[channelIndex][sample];
+                const auto detectorValue = detectorSources[channelIndex][sample];
+
                 if (useLinearPhase)
                 {
-                    audioDestination[sample] = linearPhaseExtractor.processSample(channel, audioSource[sample]);
+                    audioDestinations[channelIndex][sample] = linearPhaseExtractor.processSample(channel, audioValue);
 
-                    if (audioSource == detectorSource)
-                    {
-                        detectorDestination[sample] = audioDestination[sample];
-                    }
+                    if (audioSources[channelIndex] == detectorSources[channelIndex])
+                        detectorDestinations[channelIndex][sample] = audioDestinations[channelIndex][sample];
                     else
-                    {
-                        const auto detectorStream = maximumChannels + channel;
-                        detectorDestination[sample] = linearPhaseExtractor.processSample(detectorStream, detectorSource[sample]);
-                    }
+                        detectorDestinations[channelIndex][sample] = linearPhaseExtractor.processSample(maximumChannels + channel, detectorValue);
                 }
                 else
                 {
-                    audioDestination[sample] = audioExtractor.processSample(audioSource[sample]);
-                    detectorDestination[sample] = detectorExtractor.processSample(detectorSource[sample]);
+                    audioDestinations[channelIndex][sample] = audioExtractorsPtr[channelIndex]->processSample(audioValue);
+                    detectorDestinations[channelIndex][sample] = detectorExtractorsPtr[channelIndex]->processSample(detectorValue);
                 }
             }
         }

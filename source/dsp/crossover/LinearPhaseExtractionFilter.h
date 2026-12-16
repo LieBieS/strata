@@ -331,6 +331,13 @@ public:
         hasCurrentRange = false;
         hasPendingRange = false;
         transitionActive = false;
+        streamFades.fill(1.0f);
+        streamWarmupSamples.fill(0);
+        streamSeen.fill(false);
+        streamComplete.fill(false);
+        seenStreamCount = 0;
+        completedStreamCount = 0;
+        transitionSamples = 0;
     }
 
     void reset() noexcept
@@ -344,8 +351,14 @@ public:
     {
         designIntoLane(0, lowFrequencyHz, highFrequencyHz, numTaps);
         activeLane = 0;
-        fade = 1.0f;
         transitionActive = false;
+        streamFades.fill(1.0f);
+        streamWarmupSamples.fill(0);
+        streamSeen.fill(false);
+        streamComplete.fill(false);
+        seenStreamCount = 0;
+        completedStreamCount = 0;
+        transitionSamples = 0;
         hasPendingRange = false;
         currentLowFrequencyHz = lowFrequencyHz;
         currentHighFrequencyHz = highFrequencyHz;
@@ -385,33 +398,56 @@ public:
     float processSample(int streamIndex, float input) noexcept
     {
         const auto stream = static_cast<std::size_t>(std::clamp(streamIndex, 0, maximumStreams - 1));
-        const auto processFirst = transitionActive || activeLane == 0;
-        const auto processSecond = transitionActive || activeLane == 1;
-        const auto first = processFirst ? lanes[0].streams[stream].processSample(input, lanes[0].filter)
-                                        : lanes[0].streams[stream].processInputOnly(input);
-        const auto second = processSecond ? lanes[1].streams[stream].processSample(input, lanes[1].filter)
-                                          : lanes[1].streams[stream].processInputOnly(input);
 
         if (! transitionActive)
-            return activeLane == 0 ? first : second;
-
-        const auto targetOutput = activeLane == 0 ? second : first;
-        const auto sourceOutput = activeLane == 0 ? first : second;
-
-        if (crossfadeWarmupSamples > 0)
         {
-            if (streamIndex == 0)
-                --crossfadeWarmupSamples;
+            auto& activeStream = lanes[static_cast<std::size_t>(activeLane)].streams[stream];
+            auto& inactiveStream = lanes[static_cast<std::size_t>(1 - activeLane)].streams[stream];
+            const auto activeOutput = activeStream.processSample(input,
+                                                                 lanes[static_cast<std::size_t>(activeLane)].filter);
+            inactiveStream.processInputOnly(input);
+            return activeOutput;
+        }
 
+        const auto sourceLane = activeLane;
+        const auto targetLane = 1 - activeLane;
+        auto& sourceStream = lanes[static_cast<std::size_t>(sourceLane)].streams[stream];
+        auto& targetStream = lanes[static_cast<std::size_t>(targetLane)].streams[stream];
+
+        if (stream == 0)
+            ++transitionSamples;
+
+        const auto sourceOutput = sourceStream.processSample(input, lanes[static_cast<std::size_t>(sourceLane)].filter);
+        const auto targetOutput = targetStream.processSample(input, lanes[static_cast<std::size_t>(targetLane)].filter);
+
+        if (! streamSeen[stream])
+        {
+            streamSeen[stream] = true;
+            ++seenStreamCount;
+        }
+
+        if (streamWarmupSamples[stream] > 0)
+        {
+            --streamWarmupSamples[stream];
             return sourceOutput;
         }
 
-        const auto targetAmount = fade;
+        const auto targetAmount = streamFades[stream];
         const auto sourceAmount = 1.0f - targetAmount;
         const auto output = sourceOutput * sourceAmount + targetOutput * targetAmount;
+        streamFades[stream] = std::min(1.0f, streamFades[stream] + 1.0f / static_cast<float>(crossfadeLength));
 
-        if (streamIndex == 0)
-            advanceCrossfade();
+        if (streamFades[stream] >= 1.0f && ! streamComplete[stream])
+        {
+            streamComplete[stream] = true;
+            ++completedStreamCount;
+        }
+
+        const auto transitionTimedOut = transitionSamples
+                                        >= partitionSize * 2 + crossfadeLength + partitionSize * 4;
+
+        if ((completedStreamCount == seenStreamCount) || transitionTimedOut)
+            completeTransition();
 
         return output;
     }
@@ -464,24 +500,28 @@ private:
         for (auto& stream : lanes[static_cast<std::size_t>(targetLane)].streams)
             stream.invalidateQueuedOutput();
 
-        fade = 0.0f;
-        crossfadeWarmupSamples = partitionSize * 2;
+        streamFades.fill(0.0f);
+        streamWarmupSamples.fill(partitionSize * 2);
+        streamSeen.fill(false);
+        streamComplete.fill(false);
+        seenStreamCount = 0;
+        completedStreamCount = 0;
+        transitionSamples = 0;
         transitionActive = true;
         currentLowFrequencyHz = lowFrequencyHz;
         currentHighFrequencyHz = highFrequencyHz;
         currentNumTaps = normaliseTaps(numTaps);
     }
 
-    void advanceCrossfade() noexcept
+    void completeTransition() noexcept
     {
-        fade += 1.0f / static_cast<float>(crossfadeLength);
-
-        if (fade < 1.0f)
-            return;
-
-        fade = 1.0f;
         activeLane = 1 - activeLane;
         transitionActive = false;
+        streamSeen.fill(false);
+        streamComplete.fill(false);
+        seenStreamCount = 0;
+        completedStreamCount = 0;
+        transitionSamples = 0;
 
         if (! hasPendingRange)
             return;
@@ -501,9 +541,14 @@ private:
     std::array<float, maximumTaps> impulseScratch {};
     double sampleRate = 48000.0;
     int crossfadeLength = 480;
-    int crossfadeWarmupSamples = 0;
     int activeLane = 0;
-    float fade = 1.0f;
+    int seenStreamCount = 0;
+    int completedStreamCount = 0;
+    int transitionSamples = 0;
+    std::array<float, maximumStreams> streamFades {};
+    std::array<int, maximumStreams> streamWarmupSamples {};
+    std::array<bool, maximumStreams> streamSeen {};
+    std::array<bool, maximumStreams> streamComplete {};
     bool transitionActive = false;
     bool hasCurrentRange = false;
     float currentLowFrequencyHz = 20.0f;

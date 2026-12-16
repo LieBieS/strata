@@ -282,6 +282,8 @@ public:
         wetAmountBuffer.setSize(1, maximumBlockSize, false, false, true);
         compensationDelay.prepare(maximumChannels, maximumLatencySamples, maximumBlockSize);
         referenceDelay.prepare(maximumChannels, maximumLatencySamples, maximumBlockSize);
+        deltaDelay.prepare(maximumChannels, maximumLatencySamples, maximumBlockSize);
+        delayedDeltaBuffer.setSize(maximumChannels, maximumBlockSize, false, false, true);
         driveSmoothed.reset(sampleRate, 0.020);
         mixSmoothed.reset(sampleRate, 0.020);
         enableSmoothed.reset(sampleRate, 0.020);
@@ -307,11 +309,13 @@ public:
 
         compensationDelay.reset();
         referenceDelay.reset();
+        deltaDelay.reset();
         rate2Buffer.clear();
         rate4Buffer.clear();
         rate8Buffer.clear();
         baseRateBuffer.clear();
         wetAmountBuffer.clear();
+        delayedDeltaBuffer.clear();
         modelCrossfadePosition = 1 << 30;
     }
 
@@ -350,15 +354,23 @@ public:
                       const juce::AudioBuffer<float>& referenceInput,
                       juce::AudioBuffer<float>& processedOutput,
                       juce::AudioBuffer<float>& referenceOutput,
-                      int numSamples) noexcept
+                      int numSamples,
+                      const juce::AudioBuffer<float>* deltaInput = nullptr) noexcept
     {
         if (! prepared)
             return;
 
         const auto factor = oversamplingFactor;
         const auto numChannels = std::min({ processedInput.getNumChannels(),
+                                            referenceInput.getNumChannels(),
                                             processedOutput.getNumChannels(),
+                                            referenceOutput.getNumChannels(),
                                             maximumChannels });
+        const auto numDeltaChannels = deltaInput != nullptr
+                                      ? std::min({ deltaInput->getNumChannels(),
+                                                   delayedDeltaBuffer.getNumChannels(),
+                                                   numChannels })
+                                      : 0;
 
         for (int channel = 0; channel < numChannels; ++channel)
         {
@@ -423,10 +435,16 @@ public:
         }
 
         const auto compensationSamples = maximumLatencySamples - latencyForFactor(factor);
-        compensationDelay.writeBlock(baseRateBuffer);
+        compensationDelay.writeBlock(baseRateBuffer, numSamples);
         compensationDelay.readBlock(compensationSamples, processedOutput, numSamples);
-        referenceDelay.writeBlock(referenceInput);
+        referenceDelay.writeBlock(referenceInput, numSamples);
         referenceDelay.readBlock(maximumLatencySamples, referenceOutput, numSamples);
+
+        if (deltaInput != nullptr)
+        {
+            deltaDelay.writeBlock(*deltaInput, numSamples);
+            deltaDelay.readBlock(maximumLatencySamples, delayedDeltaBuffer, numSamples);
+        }
 
         for (int channel = 0; channel < numChannels; ++channel)
         {
@@ -437,6 +455,9 @@ public:
             {
                 const auto wetAmount = wetAmountBuffer.getSample(0, sample);
                 processed[sample] = reference[sample] + wetAmount * (processed[sample] - reference[sample]);
+
+                if (channel < numDeltaChannels)
+                    processed[sample] += delayedDeltaBuffer.getSample(channel, sample);
             }
         }
     }
@@ -469,6 +490,8 @@ private:
     juce::AudioBuffer<float> wetAmountBuffer;
     IntegerBlockDelayLine compensationDelay;
     IntegerBlockDelayLine referenceDelay;
+    IntegerBlockDelayLine deltaDelay;
+    juce::AudioBuffer<float> delayedDeltaBuffer;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> driveSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> mixSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> enableSmoothed { 0.0f };
