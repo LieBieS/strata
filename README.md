@@ -4,6 +4,8 @@ Strata is a JUCE 8 audio plug-in prototype that combines parametric EQ, dynamic 
 
 The deployment target is Windows VST3. macOS is the development and verification host, with Standalone and VST3 artefacts produced locally. This is a personal research project, not a release candidate.
 
+> Important for Windows users: the macOS artefacts produced on the development machine do not run on Windows. Build the VST3 on Windows with MSVC before sharing or installing it there.
+
 ## Screenshots
 
 ### Current interface
@@ -79,6 +81,40 @@ To test in a macOS host, copy the VST3 bundle into the user plug-in folder and r
 mkdir -p ~/Library/Audio/Plug-Ins/VST3
 cp -R build/Strata_artefacts/Release/VST3/Strata.vst3 ~/Library/Audio/Plug-Ins/VST3/
 ```
+
+## Build a Windows copy for sharing
+
+A Windows machine must produce its own binary. Do not copy the macOS `Strata.vst3` bundle across and expect it to load.
+
+Requirements on Windows:
+
+- Visual Studio 2022 or newer with the C++ desktop workload
+- CMake 3.22 or newer
+- Git and network access for the first JUCE fetch
+
+Clone the repository and build the integration branch:
+
+```bat
+git clone https://github.com/LieBieS/strata.git
+cd strata
+git checkout crew/integration
+cmake -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+```
+
+The Windows VST3 is written under the build tree at:
+
+```text
+build\Strata_artefacts\Release\VST3\Strata.vst3
+```
+
+Copy that Windows-built bundle into the shared VST3 folder or the host's configured scan folder:
+
+```text
+C:\Program Files\Common Files\VST3\
+```
+
+Run `strata-tests.exe` from the `build\tests` output tree before sending the build to someone else. If the tests or plug-in validation fail on Windows, the build is not ready to share.
 
 ## Use
 
