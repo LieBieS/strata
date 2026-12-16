@@ -37,9 +37,10 @@ public:
         frameCount.store(0, std::memory_order_relaxed);
     }
 
-    void pushSamples(const juce::AudioBuffer<float>& buffer) noexcept
+    void pushSamples(const juce::AudioBuffer<float>& buffer, int maximumSamples = -1) noexcept
     {
-        const auto numSamples = buffer.getNumSamples();
+        const auto numSamples = maximumSamples >= 0 ? std::min(buffer.getNumSamples(), maximumSamples)
+                                                    : buffer.getNumSamples();
         const auto numChannels = buffer.getNumChannels();
 
         if (numSamples <= 0 || numChannels <= 0)

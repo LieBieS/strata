@@ -27,5 +27,9 @@ public:
     virtual void setBandDynamicsControl(int index, const char* control, float value) = 0;
     virtual void beginBandGesture(int index) = 0;
     virtual void endBandGesture(int index) = 0;
+    virtual bool supportsBandPlaybackStateControl() const { return false; }
+    virtual void setBandSoloed(int, bool) {}
+    virtual void setBandMuted(int, bool) {}
+    virtual void setBandBypassed(int, bool) {}
 };
 }

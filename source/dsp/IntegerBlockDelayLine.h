@@ -2,6 +2,8 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <algorithm>
+
 namespace strata
 {
 class IntegerBlockDelayLine
@@ -22,32 +24,46 @@ public:
 
     void writeBlock(const juce::AudioBuffer<float>& input) noexcept
     {
+        writeBlock(input, input.getNumSamples());
+    }
+
+    void writeBlock(const juce::AudioBuffer<float>& input, int numSamplesToWrite) noexcept
+    {
         const auto numChannels = std::min(input.getNumChannels(), buffer.getNumChannels());
-        const auto numSamples = input.getNumSamples();
+        const auto numSamples = std::min(numSamplesToWrite, std::min(input.getNumSamples(), ringSize));
 
-        for (int sample = 0; sample < numSamples; ++sample)
+        for (int channel = 0; channel < numChannels; ++channel)
         {
-            for (int channel = 0; channel < numChannels; ++channel)
-                buffer.setSample(channel, writePosition, input.getSample(channel, sample));
+            const auto* source = input.getReadPointer(channel);
+            auto* destination = buffer.getWritePointer(channel);
+            const auto firstCount = std::min(numSamples, ringSize - writePosition);
+            juce::FloatVectorOperations::copy(destination + writePosition, source, firstCount);
 
-            writePosition = (writePosition + 1) % ringSize;
+            if (const auto remaining = numSamples - firstCount; remaining > 0)
+                juce::FloatVectorOperations::copy(destination, source + firstCount, remaining);
         }
+
+        writePosition = (writePosition + numSamples) % ringSize;
     }
 
     void readBlock(int delaySamples, juce::AudioBuffer<float>& output, int numSamples) noexcept
     {
         const auto numChannels = std::min(output.getNumChannels(), buffer.getNumChannels());
         const auto numOutputSamples = std::min(numSamples, output.getNumSamples());
+        auto firstReadPosition = (writePosition - delaySamples - numOutputSamples) % ringSize;
 
-        for (int sample = 0; sample < numOutputSamples; ++sample)
+        if (firstReadPosition < 0)
+            firstReadPosition += ringSize;
+
+        for (int channel = 0; channel < numChannels; ++channel)
         {
-            auto readPosition = (writePosition - delaySamples - numOutputSamples + sample) % ringSize;
+            const auto* source = buffer.getReadPointer(channel);
+            auto* destination = output.getWritePointer(channel);
+            const auto firstCount = std::min(numOutputSamples, ringSize - firstReadPosition);
+            juce::FloatVectorOperations::copy(destination, source + firstReadPosition, firstCount);
 
-            if (readPosition < 0)
-                readPosition += ringSize;
-
-            for (int channel = 0; channel < numChannels; ++channel)
-                output.setSample(channel, sample, buffer.getSample(channel, readPosition));
+            if (const auto remaining = numOutputSamples - firstCount; remaining > 0)
+                juce::FloatVectorOperations::copy(destination + firstCount, source, remaining);
         }
     }
 

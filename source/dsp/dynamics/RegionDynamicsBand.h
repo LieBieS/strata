@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../crossover/RegionExtractionFilter.h"
+#include "../crossover/LinearPhaseExtractionFilter.h"
 #include "EnvelopeDetector.h"
 #include "GainComputer.h"
 
@@ -33,10 +34,18 @@ struct RegionDynamicsSettings
     float releaseMs = 100.0f;
     float rangeDb = 60.0f;
     float dynamicRangeDb = 0.0f;
+    float outputGainDb = 0.0f;
     bool autoRelease = false;
     DetectorMode detectorMode = DetectorMode::peak;
+    DynamicsDirection direction = DynamicsDirection::downward;
     int dynamicsMode = 0;
     bool dynamicsEnabled = false;
+    bool bypassed = false;
+    bool muted = false;
+    bool soloed = false;
+    bool audition = false;
+    bool externalSidechain = false;
+    int linearPhaseTaps = 2049;
 };
 
 class RegionDynamicsBand
@@ -52,11 +61,14 @@ public:
         for (auto& extractor : detectorExtractors)
             extractor.prepare(sampleRate);
 
+        linearPhaseExtractor.prepare(sampleRate);
         detector.prepare(sampleRate);
         meterAttackCoefficient = std::exp(-1.0 / (sampleRate * 0.010));
         meterReleaseCoefficient = std::exp(-1.0 / (sampleRate * 0.150));
         staticGainSmoothed.reset(sampleRate, smoothingSeconds);
         staticGainSmoothed.setCurrentAndTargetValue(1.0f);
+        outputGainSmoothed.reset(sampleRate, smoothingSeconds);
+        outputGainSmoothed.setCurrentAndTargetValue(1.0f);
     }
 
     void setSettings(const RegionDynamicsSettings& settings) noexcept
@@ -75,14 +87,19 @@ public:
                                settings.lowSlopeDbPerOctave,
                                settings.highSlopeDbPerOctave);
 
+        linearPhaseExtractor.setRange(settings.lowFrequencyHz,
+                                      settings.highFrequencyHz,
+                                      settings.linearPhaseTaps);
         detector.setParameters(settings.detectorMode, settings.attackMs, settings.releaseMs);
         detector.setAutoRelease(settings.autoRelease || settings.dynamicsMode == 1);
         staticGainSmoothed.setTargetValue(juce::Decibels::decibelsToGain(settings.staticGainDb));
+        outputGainSmoothed.setTargetValue(juce::Decibels::decibelsToGain(settings.outputGainDb));
     }
 
     void snapToTargets() noexcept
     {
         staticGainSmoothed.setCurrentAndTargetValue(staticGainSmoothed.getTargetValue());
+        outputGainSmoothed.setCurrentAndTargetValue(outputGainSmoothed.getTargetValue());
     }
 
     void reset() noexcept
@@ -93,6 +110,7 @@ public:
         for (auto& extractor : detectorExtractors)
             extractor.reset();
 
+        linearPhaseExtractor.reset();
         detector.reset();
         meteredGainReductionDb = 0.0f;
         meterFifoWriteIndex.store(0, std::memory_order_relaxed);
@@ -105,7 +123,8 @@ public:
                       juce::AudioBuffer<float>& audioOutput,
                       const juce::AudioBuffer<float>& detectorInput,
                       juce::AudioBuffer<float>& detectorOutput,
-                      int maximumNumSamples) noexcept
+                      int maximumNumSamples,
+                      bool useLinearPhase = false) noexcept
     {
         const auto numChannels = std::min({ audioInput.getNumChannels(),
                                             audioOutput.getNumChannels(),
@@ -118,19 +137,45 @@ public:
                                            detectorOutput.getNumSamples(),
                                            maximumNumSamples });
 
+        std::array<const float*, maximumChannels> audioSources {};
+        std::array<float*, maximumChannels> audioDestinations {};
+        std::array<const float*, maximumChannels> detectorSources {};
+        std::array<float*, maximumChannels> detectorDestinations {};
+        std::array<RegionExtractionFilter*, maximumChannels> audioExtractorsPtr {};
+        std::array<RegionExtractionFilter*, maximumChannels> detectorExtractorsPtr {};
+
         for (int channel = 0; channel < numChannels; ++channel)
         {
-            const auto* audioSource = audioInput.getReadPointer(channel);
-            auto* audioDestination = audioOutput.getWritePointer(channel);
-            const auto* detectorSource = detectorInput.getReadPointer(channel);
-            auto* detectorDestination = detectorOutput.getWritePointer(channel);
-            auto& audioExtractor = audioExtractors[static_cast<std::size_t>(channel)];
-            auto& detectorExtractor = detectorExtractors[static_cast<std::size_t>(channel)];
+            audioSources[static_cast<std::size_t>(channel)] = audioInput.getReadPointer(channel);
+            audioDestinations[static_cast<std::size_t>(channel)] = audioOutput.getWritePointer(channel);
+            detectorSources[static_cast<std::size_t>(channel)] = detectorInput.getReadPointer(channel);
+            detectorDestinations[static_cast<std::size_t>(channel)] = detectorOutput.getWritePointer(channel);
+            audioExtractorsPtr[static_cast<std::size_t>(channel)] = &audioExtractors[static_cast<std::size_t>(channel)];
+            detectorExtractorsPtr[static_cast<std::size_t>(channel)] = &detectorExtractors[static_cast<std::size_t>(channel)];
+        }
 
-            for (int sample = 0; sample < numSamples; ++sample)
+        for (int sample = 0; sample < numSamples; ++sample)
+        {
+            for (int channel = 0; channel < numChannels; ++channel)
             {
-                audioDestination[sample] = audioExtractor.processSample(audioSource[sample]);
-                detectorDestination[sample] = detectorExtractor.processSample(detectorSource[sample]);
+                const auto channelIndex = static_cast<std::size_t>(channel);
+                const auto audioValue = audioSources[channelIndex][sample];
+                const auto detectorValue = detectorSources[channelIndex][sample];
+
+                if (useLinearPhase)
+                {
+                    audioDestinations[channelIndex][sample] = linearPhaseExtractor.processSample(channel, audioValue);
+
+                    if (audioSources[channelIndex] == detectorSources[channelIndex])
+                        detectorDestinations[channelIndex][sample] = audioDestinations[channelIndex][sample];
+                    else
+                        detectorDestinations[channelIndex][sample] = linearPhaseExtractor.processSample(maximumChannels + channel, detectorValue);
+                }
+                else
+                {
+                    audioDestinations[channelIndex][sample] = audioExtractorsPtr[channelIndex]->processSample(audioValue);
+                    detectorDestinations[channelIndex][sample] = detectorExtractorsPtr[channelIndex]->processSample(detectorValue);
+                }
             }
         }
     }
@@ -173,16 +218,18 @@ public:
                                                             currentSettings.thresholdDb,
                                                             currentSettings.ratio,
                                                             currentSettings.kneeDb,
-                                                            currentSettings.rangeDb);
+                                                            currentSettings.rangeDb,
+                                                            currentSettings.direction);
             }
             else if (currentSettings.dynamicsMode == 1)
             {
-                const auto overThresholdDb = std::max(0.0f, envelopeDb - currentSettings.thresholdDb);
-                const auto amount = std::clamp(overThresholdDb / 24.0f, 0.0f, 1.0f);
-                dynamicGainDb = static_cast<double>(currentSettings.dynamicRangeDb) * amount;
+                dynamicGainDb = GainComputer::computeDynEqGainDb(envelopeDb,
+                                                                 currentSettings.thresholdDb,
+                                                                 currentSettings.dynamicRangeDb);
             }
             const auto staticGain = staticGainSmoothed.getNextValue();
-            const auto totalGain = staticGain * juce::Decibels::decibelsToGain(static_cast<float>(dynamicGainDb));
+            const auto outputGain = outputGainSmoothed.getNextValue();
+            const auto totalGain = staticGain * outputGain * juce::Decibels::decibelsToGain(static_cast<float>(dynamicGainDb));
             const auto meterTarget = static_cast<float>(dynamicGainDb);
             const auto meterCoefficient = meterTarget < meteredGainReductionDb ? meterAttackCoefficient : meterReleaseCoefficient;
             meteredGainReductionDb = meterTarget + static_cast<float>(meterCoefficient) * (meteredGainReductionDb - meterTarget);
@@ -259,9 +306,11 @@ private:
 
     std::array<RegionExtractionFilter, maximumChannels> audioExtractors;
     std::array<RegionExtractionFilter, maximumChannels> detectorExtractors;
+    LinearPhaseExtractionFilter linearPhaseExtractor;
     EnvelopeDetector detector;
     RegionDynamicsSettings currentSettings;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> staticGainSmoothed { 1.0f };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> outputGainSmoothed { 1.0f };
     double meterAttackCoefficient = 0.0;
     double meterReleaseCoefficient = 0.0;
     float meteredGainReductionDb = 0.0f;

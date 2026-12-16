@@ -143,6 +143,18 @@ double runRegionScenario(int activeBands)
     return runScenario(*processor);
 }
 
+double runLinearRegionScenario(int activeBands, float resolutionChoice)
+{
+    std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
+
+    if (processor == nullptr || ! configureRegionBands(*processor, activeBands)
+        || ! setFloatParameter(*processor, "mode", 1.0f)
+        || ! setFloatParameter(*processor, "linearPhaseResolution", resolutionChoice))
+        return -1.0;
+
+    return runScenario(*processor);
+}
+
 double runConfiguredScenario(int activeBands, bool nonFlat)
 {
     std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
@@ -160,8 +172,12 @@ int main()
     const auto flat32 = runConfiguredScenario(maxBands, false);
     const auto active32 = runConfiguredScenario(maxBands, true);
     const auto regions8 = runRegionScenario(8);
+    const auto linear1Medium = runLinearRegionScenario(1, 1.0f);
+    const auto linear8Medium = runLinearRegionScenario(8, 1.0f);
+    const auto linear8High = runLinearRegionScenario(8, 2.0f);
 
-    if (zeroBands < 0.0 || flat32 < 0.0 || active32 < 0.0 || regions8 < 0.0)
+    if (zeroBands < 0.0 || flat32 < 0.0 || active32 < 0.0 || regions8 < 0.0
+        || linear1Medium < 0.0 || linear8Medium < 0.0 || linear8High < 0.0)
     {
         std::fprintf(stderr, "failed to configure benchmark scenario\n");
         return 1;
@@ -175,6 +191,9 @@ int main()
     std::printf("scenario=flat_32_bands ns_per_sample=%.3f\n", flat32);
     std::printf("scenario=active_32_bands ns_per_sample=%.3f\n", active32);
     std::printf("scenario=active_8_region_bands ns_per_sample=%.3f\n", regions8);
+    std::printf("scenario=linear_1_region_medium ns_per_sample=%.3f\n", linear1Medium);
+    std::printf("scenario=linear_8_regions_medium ns_per_sample=%.3f\n", linear8Medium);
+    std::printf("scenario=linear_8_regions_high ns_per_sample=%.3f\n", linear8High);
     std::printf("sample_rate=%.0f block_size=%d channels=%d seconds=%.1f\n",
                 sampleRate, blockSize, channels, renderSeconds);
     std::printf("flat_32_incremental_cost_ns_per_sample=%.3f\n", flatBandCost);

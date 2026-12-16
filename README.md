@@ -1,0 +1,308 @@
+# Strata
+
+Strata is a JUCE 8 audio plug-in prototype that combines parametric EQ, dynamic EQ, multiband dynamics and per-band saturation in one frequency display. It follows the Concept F direction: wide region bands rendered as strata layers and narrow point EQ bands rendered as clean lines.
+
+The deployment target is Windows VST3. macOS is the development and verification host, with Standalone and VST3 artefacts produced locally. This is a personal research project, not a release candidate.
+
+> Important for Windows users: the macOS artefacts produced on the development machine do not run on Windows. Build the VST3 on Windows with MSVC before sharing or installing it there.
+
+## Screenshots
+
+### Current interface
+
+![Strata editor rendering region bands, point bands, dynamics controls, saturation and routing](docs/images/strata-editor.png)
+
+### Built-in shortcut list
+
+The shortcut list opens from the gear menu or by pressing `?` whilst the spectrum display has focus.
+
+![Strata built-in shortcut and gesture list](docs/images/strata-shortcuts.png)
+
+### Concept F comparison
+
+The manual visual comparison is the important fidelity check for the interface direction. The headless DSP tests are the independent proof that processing still behaves correctly.
+
+![Concept F reference on the left and the current implementation on the right](docs/images/concept-f-comparison.png)
+
+## What is implemented
+
+- Up to 32 bands, split freely between point EQ bands and region bands
+- Point shapes: bell, low shelf, high shelf, low cut, high cut, notch, tilt and band-pass
+- Cut slopes from 6 dB/oct to 48 dB/oct
+- Region bands with draggable crossover edges and exact numeric frequency entry
+- Dynamic EQ and full dynamics modes
+- Threshold, ratio, attack, release, knee, range, detector, direction, lookahead and external sidechain controls
+- Downward and upward dynamics behaviour
+- Per-band solo, mute, bypass, audition, limiter and output gain
+- Per-band saturation with Clean, Tube and Tape models
+- Per-band 2x, 4x and 8x saturation oversampling
+- Stereo, Mid, Side, Left and Right routing for region dynamics
+- Minimum Phase and Linear Phase processing modes
+- L/R and M/S processing domains
+- Input gain, output gain, dry/wet, analyser pre/post and gain-matched bypass
+- Presets, A/B comparison, undo and redo
+- In-app shortcut and gesture reference
+- Deterministic offline editor renderer for visual inspection
+
+Dynamic Phase remains outside the working feature set. External sidechain behaviour depends on host support for the plug-in's sidechain input bus.
+
+## Build
+
+Requirements:
+
+- CMake 3.22 or newer
+- A C++20 compiler
+- Git and network access for the first JUCE fetch
+- macOS 12.0 or newer for the local development build
+
+From the repository root:
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+Outputs are written under `build/Strata_artefacts/Release/`:
+
+```text
+Standalone/Strata.app
+VST3/Strata.vst3
+```
+
+Open the standalone directly:
+
+```sh
+open build/Strata_artefacts/Release/Standalone/Strata.app
+```
+
+To test in a macOS host, copy the VST3 bundle into the user plug-in folder and rescan plug-ins:
+
+```sh
+mkdir -p ~/Library/Audio/Plug-Ins/VST3
+cp -R build/Strata_artefacts/Release/VST3/Strata.vst3 ~/Library/Audio/Plug-Ins/VST3/
+```
+
+## Build a Windows copy for sharing
+
+A Windows machine must produce its own binary. Do not copy the macOS `Strata.vst3` bundle across and expect it to load.
+
+Requirements on Windows:
+
+- Visual Studio 2022 or newer with the C++ desktop workload
+- CMake 3.22 or newer
+- Git and network access for the first JUCE fetch
+
+Clone the repository and build the integration branch:
+
+```bat
+git clone https://github.com/LieBieS/strata.git
+cd strata
+git checkout crew/integration
+cmake -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+```
+
+The Windows VST3 is written under the build tree at:
+
+```text
+build\Strata_artefacts\Release\VST3\Strata.vst3
+```
+
+Copy that Windows-built bundle into the shared VST3 folder or the host's configured scan folder:
+
+```text
+C:\Program Files\Common Files\VST3\
+```
+
+Run `strata-tests.exe` from the `build\tests` output tree before sending the build to someone else. If the tests or plug-in validation fail on Windows, the build is not ready to share.
+
+## Use
+
+Read the full operating guide here: [docs/HOWTO.md](docs/HOWTO.md)
+
+The shortest useful path:
+
+1. Open the standalone or insert the VST3 on a stereo track.
+2. Double-click the display to create a point EQ band.
+3. Alt+double-click to create a region dynamics band.
+4. Drag a blob to change frequency and gain.
+5. Use the wheel over a blob for Q or bandwidth.
+6. Alt+wheel over a blob for dynamic range.
+7. Right-click a blob for shape, dynamics, routing, saturation, conversion and deletion.
+8. Press `?` or open the gear menu for the built-in shortcut list.
+
+macOS uses the physical Option key where the documentation says Alt.
+
+## Architecture
+
+### Component structure
+
+```mermaid
+flowchart LR
+    host["Host or standalone shell"] --> processor["StrataAudioProcessor"]
+    processor --> parameters["AudioProcessorValueTreeState"]
+    processor --> bandModel["BandModel: 32 managed band slots"]
+    processor --> dsp["DSP processing objects"]
+    processor --> analyser["SpectrumAnalyser FIFO"]
+    processor --> presets["PresetManager"]
+
+    editor["StrataAudioProcessorEditor"] --> header["HeaderBarComponent"]
+    editor --> display["SpectrumDisplayComponent"]
+    editor --> strip["ControlStripComponent"]
+    editor --> bottom["BottomBarComponent"]
+    editor --> shortcuts["ShortcutOverlayComponent"]
+
+    display --> interaction["BandInteractionController"]
+    strip --> interaction
+    interaction --> processor
+    processor --> visual["BandVisualStateProvider"]
+    visual --> display
+
+    tests["strata-tests"] --> processor
+    render["strata-render"] --> processor
+    bench["strata-bench"] --> processor
+```
+
+`StrataAudioProcessor` is the integration point. It owns the parameter tree, processing objects, preset state, undo state, band interaction implementation and visual state provider. The UI stays behind small interfaces rather than reaching into processor internals directly.
+
+### Audio signal flow
+
+```mermaid
+flowchart TD
+    input["Input bus"] --> bypassRef["Capture bypass reference"]
+    bypassRef --> inputGain["Input gain"]
+    inputGain --> latencyDelay["Latency coordination delay"]
+    latencyDelay --> dryCapture["Capture aligned dry signal"]
+    dryCapture --> msEncode["Optional M/S encode"]
+    msEncode --> regions["Region extraction and region dynamics"]
+    regions --> points["Point EQ and point dynamics"]
+    points --> audition["Audition or solo replacement"]
+    audition --> msDecode["Optional M/S decode"]
+    msDecode --> dryWet["Dry/wet mix"]
+    dryWet --> modeFade["Processing mode crossfade when required"]
+    modeFade --> outputGain["Output gain"]
+    outputGain --> bypassMix["Gain-matched bypass mix"]
+    bypassMix --> postAnalyser["Post analyser tap"]
+    postAnalyser --> output["Output bus"]
+
+    sidechain["Optional sidechain input bus"] --> regions
+    sidechain --> points
+```
+
+Region processing is delta-based. The untouched input remains in the main path, each region extracts its frequency range, processes that extraction, subtracts the unprocessed extraction and adds only the processing delta back into the main signal. This is the mechanism that keeps spectrum outside active regions intact.
+
+Point bands process the main signal directly. Saturation is applied as a per-band delta so saturated processing can coexist with the untouched-spectrum design instead of turning the whole plug-in into a full-band saturation stage.
+
+### UI interaction and state propagation
+
+```mermaid
+flowchart TD
+    gesture["Mouse, wheel or keyboard gesture"] --> interaction["BandInteractionController"]
+    interaction --> params["APVTS band parameters"]
+    params --> cached["Parameter listeners and cached band bits"]
+    cached --> audio["Audio-thread parameter reads"]
+    audio --> meters["Gain reduction and analyser state"]
+    meters --> visual["BandVisualStateProvider"]
+    visual --> repaint["Spectrum and control strip repaint"]
+    params --> undo["State snapshot undo actions"]
+    params --> compare["A/B compare state"]
+```
+
+Gestures write parameters through the interaction controller. The audio thread reads the published parameter state without waiting for the UI. Visual feedback travels back through meter state, analyser FIFO data and the visual-state provider.
+
+## Real-time discipline
+
+The audio path follows these rules:
+
+- no memory allocation on the audio thread
+- no locks, logging, file I/O or system calls on the audio thread
+- buffers and band processors are prepared before playback
+- band slots use deferred reuse so a removed slot is not recycled underneath an active callback
+- parameter changes are smoothed or applied without allocating in the processing path
+- saturation oversampling, lookahead and Linear Phase latency are included in the reported latency budget
+- inactive and unity bands are skipped where the processing result would be unchanged
+
+`scripts/audit-audio-thread.sh` is a lightweight source audit for forbidden operations in the main audio path. It is a guardrail, not a substitute for profiling.
+
+## Verification
+
+Run the complete DSP and UI unit suite:
+
+```sh
+./build/tests/strata-tests
+```
+
+Useful focused cases:
+
+```sh
+./build/tests/strata-tests --testcase=region-comp
+./build/tests/strata-tests --testcase=dyneq-region
+./build/tests/strata-tests --testcase=point-full-dynamics
+./build/tests/strata-tests --testcase=workflow-ui
+./build/tests/strata-tests --testcase=interaction-polish
+```
+
+Run the performance benchmark:
+
+```sh
+./build/tests/strata-bench
+```
+
+Run the audio-thread audit:
+
+```sh
+scripts/audit-audio-thread.sh
+```
+
+Run plug-in validation when `pluginval` is installed:
+
+```sh
+scripts/validate.sh
+```
+
+### Deterministic visual harness
+
+Render the editor without opening a host:
+
+```sh
+./build/tests/strata-render build/ui/strata-editor.png
+```
+
+Render the shortcut overlay:
+
+```sh
+./build/tests/strata-render build/ui/strata-shortcuts.png --shortcuts
+```
+
+Render using recorded 48 kHz input:
+
+```sh
+./build/tests/strata-render \
+  build/ui/strata-editor-ambient.png \
+  build/ui/ambient-mic-30s.wav
+```
+
+Compare the generated editor image against `mockups/concept-f.png`. The visual comparison is intentional manual verification, since small layout regressions are easy to miss in headless numeric tests.
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `source/PluginProcessor.*` | Processor integration, parameter state, audio graph, latency, workflow actions |
+| `source/PluginEditor.*` | Editor composition and top-level layout |
+| `source/dsp/` | Filters, dynamics, saturation, crossover extraction, analyser and delay utilities |
+| `source/engine/` | Band lifecycle, preset management and workflow interfaces |
+| `source/ui/display/` | Spectrum display, band interaction and context menus |
+| `source/ui/panels/` | Adaptive selected-band control strip |
+| `source/ui/chrome/` | Header, bottom bar and shortcut overlay |
+| `tests/audio/strata-tests.cpp` | Headless DSP, state, workflow and UI unit tests |
+| `tests/perf/strata-bench.cpp` | Performance benchmark harness |
+| `tests/ui/strata-render.cpp` | Deterministic editor snapshot harness |
+| `docs/SPEC.md` | Product and engineering specification |
+| `docs/UI-DESIGN.md` | Interaction and visual design specification |
+| `docs/HOWTO.md` | Build, test and operating guide |
+| `mockups/` | Concept mockups, including the chosen Concept F reference |
+
+## Current status
+
+Strata is a working prototype with a broad headless test suite and a deterministic visual harness. It still needs host-by-host validation, Windows packaging and more listening-led tuning before it should be treated as a dependable mixing tool.
