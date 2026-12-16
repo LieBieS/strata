@@ -20,6 +20,7 @@ StrataAudioProcessorEditor::~StrataAudioProcessorEditor()
 void StrataAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff0b1117));
+    auto* processor = dynamic_cast<StrataAudioProcessor*>(getAudioProcessor());
 
     auto area = getLocalBounds();
     auto header = area.removeFromTop(54);
@@ -36,7 +37,12 @@ void StrataAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(juce::Colour(0xff53636d));
     g.drawText("Min Phase", getLocalBounds().removeFromBottom(34).reduced(18, 0),
                juce::Justification::centredLeft);
-    g.drawText("latency 0 smp", getLocalBounds().removeFromBottom(34).reduced(18, 0),
+    const auto latencySamples = processor != nullptr ? processor->getLatencySamples() : 0;
+    const auto latencyMs = processor != nullptr && processor->getSampleRate() > 0.0
+                           ? 1000.0 * static_cast<double>(latencySamples) / processor->getSampleRate()
+                           : 0.0;
+    g.drawText("latency " + juce::String(latencySamples) + " smp / " + juce::String(latencyMs, 1) + " ms",
+               getLocalBounds().removeFromBottom(34).reduced(18, 0),
                juce::Justification::centredRight);
 }
 

@@ -99,6 +99,50 @@ double runScenario(juce::AudioProcessor& processor)
     return static_cast<double>(elapsedNs) / static_cast<double>(totalFrames);
 }
 
+
+bool configureRegionBands(juce::AudioProcessor& processor, int activeBands)
+{
+    for (int index = 0; index < maxBands; ++index)
+    {
+        const auto prefix = "band" + juce::String(index);
+        auto* active = findParameter(processor, prefix + "Active");
+
+        if (active == nullptr)
+            return false;
+
+        active->setValueNotifyingHost(index < activeBands ? 1.0f : 0.0f);
+
+        if (index >= activeBands)
+            continue;
+
+        const auto low = 20.0f * std::pow(1000.0f, static_cast<float>(index) / 8.0f);
+        const auto high = 20.0f * std::pow(1000.0f, static_cast<float>(index + 1) / 8.0f);
+
+        if (! setFloatParameter(processor, prefix + "Type", 1.0f)
+            || ! setFloatParameter(processor, prefix + "LowFrequency", low)
+            || ! setFloatParameter(processor, prefix + "HighFrequency", high)
+            || ! setFloatParameter(processor, prefix + "Slope", 3.0f)
+            || ! setFloatParameter(processor, prefix + "DynamicsMode", 2.0f)
+            || ! setFloatParameter(processor, prefix + "Threshold", -20.0f)
+            || ! setFloatParameter(processor, prefix + "Ratio", 4.0f)
+            || ! setFloatParameter(processor, prefix + "Attack", 1.0f)
+            || ! setFloatParameter(processor, prefix + "Release", 100.0f))
+            return false;
+    }
+
+    return true;
+}
+
+double runRegionScenario(int activeBands)
+{
+    std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
+
+    if (processor == nullptr || ! configureRegionBands(*processor, activeBands))
+        return -1.0;
+
+    return runScenario(*processor);
+}
+
 double runConfiguredScenario(int activeBands, bool nonFlat)
 {
     std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
@@ -115,8 +159,9 @@ int main()
     const auto zeroBands = runConfiguredScenario(0, false);
     const auto flat32 = runConfiguredScenario(maxBands, false);
     const auto active32 = runConfiguredScenario(maxBands, true);
+    const auto regions8 = runRegionScenario(8);
 
-    if (zeroBands < 0.0 || flat32 < 0.0 || active32 < 0.0)
+    if (zeroBands < 0.0 || flat32 < 0.0 || active32 < 0.0 || regions8 < 0.0)
     {
         std::fprintf(stderr, "failed to configure benchmark scenario\n");
         return 1;
@@ -129,6 +174,7 @@ int main()
     std::printf("scenario=zero_bands ns_per_sample=%.3f\n", zeroBands);
     std::printf("scenario=flat_32_bands ns_per_sample=%.3f\n", flat32);
     std::printf("scenario=active_32_bands ns_per_sample=%.3f\n", active32);
+    std::printf("scenario=active_8_region_bands ns_per_sample=%.3f\n", regions8);
     std::printf("sample_rate=%.0f block_size=%d channels=%d seconds=%.1f\n",
                 sampleRate, blockSize, channels, renderSeconds);
     std::printf("flat_32_incremental_cost_ns_per_sample=%.3f\n", flatBandCost);

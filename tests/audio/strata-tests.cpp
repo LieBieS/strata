@@ -899,8 +899,8 @@ bool testAnalyser()
 class DisplayTestBandProvider final : public strata::BandVisualStateProvider
 {
 public:
-    explicit DisplayTestBandProvider(bool activeBand)
-        : active(activeBand)
+    explicit DisplayTestBandProvider(bool activeBand, bool regionBand = false)
+        : active(activeBand), region(regionBand)
     {
     }
 
@@ -911,11 +911,22 @@ public:
 
     strata::BandVisualState getVisualBandState(int) const override
     {
-        return { active, 1000.0f, 6.0f, 1.0f };
+        strata::BandVisualState state;
+        state.active = active;
+        state.frequencyHz = 1000.0f;
+        state.gainDb = 6.0f;
+        state.q = 1.0f;
+        state.isRegion = region;
+        state.lowFrequencyHz = 100.0f;
+        state.highFrequencyHz = 1000.0f;
+        state.dynamicsMode = 2;
+        state.gainReductionDb = -8.0f;
+        return state;
     }
 
 private:
     bool active = false;
+    bool region = false;
 };
 
 
@@ -977,6 +988,42 @@ bool testRegionComp()
         std::fprintf(stderr,
                      "region-comp: measured %.4f dB predicted %.4f dB error %.4f dB\n",
                      measuredDb, expectedDb, errorDb);
+        return false;
+    }
+
+    auto* meterProvider = dynamic_cast<strata::RegionDynamicsMeterProvider*>(processor.get());
+    const auto meteredGainReduction = meterProvider != nullptr ? meterProvider->getRegionGainReductionDb(0) : 0.0f;
+
+    if (meteredGainReduction > -3.0f || meteredGainReduction < -20.0f)
+    {
+        std::fprintf(stderr, "region-comp: meter FIFO reported %.3f dB gain reduction\n",
+                     meteredGainReduction);
+        return false;
+    }
+
+    return true;
+}
+
+bool testDynEqRegion()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr || ! configureRegionCompressor(*processor, 4.0f)
+        || ! setHostedParameter(*processor, "band0DynamicsMode", 1.0f)
+        || ! setHostedParameter(*processor, "band0DynamicRange", -12.0f))
+    {
+        std::fprintf(stderr, "dyneq-region: failed to configure processor\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+    const auto measuredDb = juce::Decibels::gainToDecibels(measureProcessorMagnitude(*processor, 316.227766));
+    processor->releaseResources();
+
+    if (measuredDb > -4.0 || measuredDb < -12.5)
+    {
+        std::fprintf(stderr, "dyneq-region: measured %.3f dB, expected negative dynamic EQ gain within range\n",
+                     measuredDb);
         return false;
     }
 
@@ -1443,6 +1490,29 @@ bool testDisplaySmoke()
         return false;
     }
 
+    DisplayTestBandProvider regionProvider(true, true);
+    strata::SpectrumDisplayComponent regionDisplay(analyser, regionProvider);
+    regionDisplay.setSize(1100, 600);
+    juce::Image regionImage(juce::Image::ARGB, 1100, 600, true);
+    {
+        juce::Graphics graphics(regionImage);
+        regionDisplay.paint(graphics);
+    }
+
+    auto regionDifferentPixels = 0;
+
+    for (int y = 0; y < regionImage.getHeight(); y += 2)
+        for (int x = 0; x < regionImage.getWidth(); x += 2)
+            if (regionImage.getPixelAt(x, y) != emptyImage.getPixelAt(x, y))
+                ++regionDifferentPixels;
+
+    if (regionDifferentPixels < 100)
+    {
+        std::fprintf(stderr, "display-smoke: region band did not visibly change render (%d pixels)\n",
+                     regionDifferentPixels);
+        return false;
+    }
+
     return true;
 }
 
@@ -1528,6 +1598,34 @@ bool testInteractionModel()
     if (display.hitTestBand(plotBounds.getBottomRight() - juce::Point<float>(2.0f, 2.0f)) != -1)
     {
         std::fprintf(stderr, "interaction: empty display hit a band\n");
+        return false;
+    }
+
+    const auto region = controller->createRegionBand(100.0f, 1000.0f);
+
+    if (region < 0)
+    {
+        std::fprintf(stderr, "interaction: failed to create region band\n");
+        return false;
+    }
+
+    auto regionState = provider->getVisualBandState(region);
+
+    if (! regionState.active || ! regionState.isRegion
+        || std::abs(regionState.lowFrequencyHz - 100.0f) > 1.0f
+        || std::abs(regionState.highFrequencyHz - 1000.0f) > 1.0f)
+    {
+        std::fprintf(stderr, "interaction: region state incorrect\n");
+        return false;
+    }
+
+    controller->setBandRegionFrequencies(region, 200.0f, 1600.0f);
+    regionState = provider->getVisualBandState(region);
+
+    if (std::abs(regionState.lowFrequencyHz - 200.0f) > 1.0f
+        || std::abs(regionState.highFrequencyHz - 1600.0f) > 1.0f)
+    {
+        std::fprintf(stderr, "interaction: region edge edit did not reach processor\n");
         return false;
     }
 
@@ -1631,6 +1729,40 @@ bool testControlStrip()
         return false;
     }
 
+    const auto region = controller->createRegionBand(100.0f, 1000.0f);
+    controller->selectBand(region);
+    strip.refresh();
+    strip.dynamicsModeControl().setSelectedItemIndex(2, juce::sendNotificationSync);
+    strip.thresholdControl().setValue(-18.0, juce::sendNotificationSync);
+    const auto regionState = provider->getVisualBandState(region);
+
+    if (regionState.dynamicsMode != 2 || std::abs(regionState.thresholdDb + 18.0f) > 0.05f)
+    {
+        std::fprintf(stderr, "control-strip: dynamics edit did not reach processor\n");
+        return false;
+    }
+
+    strip.frequencyControl().setValue(200.0, juce::sendNotificationSync);
+    strip.qControl().setValue(1600.0, juce::sendNotificationSync);
+    const auto edgeState = provider->getVisualBandState(region);
+
+    if (std::abs(edgeState.lowFrequencyHz - 200.0f) > 2.0f
+        || std::abs(edgeState.highFrequencyHz - 1600.0f) > 10.0f)
+    {
+        std::fprintf(stderr, "control-strip: numeric edge edit produced %.1f..%.1f Hz\n",
+                     edgeState.lowFrequencyHz, edgeState.highFrequencyHz);
+        return false;
+    }
+
+    controller->setBandDynamicsControl(region, "Threshold", -30.0f);
+    strip.refresh();
+
+    if (std::abs(strip.thresholdControl().getValue() + 30.0) > 0.05)
+    {
+        std::fprintf(stderr, "control-strip: processor dynamics edit did not reach strip\n");
+        return false;
+    }
+
     juce::Image image(juce::Image::ARGB, 900, strata::ControlStripComponent::preferredHeight, true);
     juce::Graphics graphics(image);
     strip.paintEntireComponent(graphics, true);
@@ -1661,6 +1793,7 @@ constexpr TestCase testCases[] = {
     { "zipper", testZipper },
     { "analyser", testAnalyser },
     { "region-comp", testRegionComp },
+    { "dyneq-region", testDynEqRegion },
     { "untouched-passthrough", testUntouchedPassthrough },
     { "lr-reconstruction", testLrReconstruction },
     { "detector", testDetector },

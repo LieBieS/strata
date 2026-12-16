@@ -25,8 +25,10 @@ public:
     juce::Slider& qControl() noexcept { return qSlider; }
     juce::Slider& slopeControl() noexcept { return slopeSlider; }
     juce::ComboBox& shapeControl() noexcept { return shapeSelector; }
+    juce::ComboBox& dynamicsModeControl() noexcept { return dynamicsModeSelector; }
+    juce::Slider& thresholdControl() noexcept { return thresholdSlider; }
 
-    static constexpr int preferredHeight = 120;
+    static constexpr int preferredHeight = 150;
 
 private:
     enum class AdjustmentKind
@@ -43,6 +45,9 @@ private:
     void applyAdjustment(AdjustmentKind kind, double value);
     void applyShape(int shapeIndex);
     void applySlope(double slopeDbPerOctave);
+    void applyDynamicsControl(const char* control, double value);
+    void setupDynamicsSlider(juce::Slider& slider, juce::Label& label, const juce::String& text,
+                             double minimum, double maximum, double interval, double resetValue);
     int countSelectedBands() const;
     bool gainIsRelevant(TPTShape shape) const;
     bool slopeIsRelevant(TPTShape shape) const;
@@ -61,6 +66,26 @@ private:
     juce::Label gainLabel;
     juce::Label qLabel;
     juce::Label slopeLabel;
+    juce::ComboBox dynamicsModeSelector;
+    juce::Label dynamicsModeLabel;
+    juce::Slider thresholdSlider;
+    juce::Slider ratioSlider;
+    juce::Slider attackSlider;
+    juce::Slider releaseSlider;
+    juce::Slider kneeSlider;
+    juce::Slider rangeSlider;
+    juce::Label thresholdLabel;
+    juce::Label ratioLabel;
+    juce::Label attackLabel;
+    juce::Label releaseLabel;
+    juce::Label kneeLabel;
+    juce::Label rangeLabel;
+    juce::Label grLabel;
+    juce::ComboBox routingSelector;
+    juce::ComboBox detectorSelector;
+    juce::ComboBox lookaheadSelector;
+    juce::TextButton autoReleaseButton { "AUTO REL" };
+    juce::Rectangle<int> grMeterBounds;
 
     bool updatingControls = false;
     AdjustmentKind gestureKind = AdjustmentKind::none;

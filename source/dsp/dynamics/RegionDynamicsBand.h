@@ -7,6 +7,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <array>
+#include <atomic>
 
 namespace strata
 {
@@ -31,8 +32,10 @@ struct RegionDynamicsSettings
     float attackMs = 10.0f;
     float releaseMs = 100.0f;
     float rangeDb = 60.0f;
+    float dynamicRangeDb = 0.0f;
     bool autoRelease = false;
     DetectorMode detectorMode = DetectorMode::peak;
+    int dynamicsMode = 0;
     bool dynamicsEnabled = false;
 };
 
@@ -50,6 +53,8 @@ public:
             extractor.prepare(sampleRate);
 
         detector.prepare(sampleRate);
+        meterAttackCoefficient = std::exp(-1.0 / (sampleRate * 0.010));
+        meterReleaseCoefficient = std::exp(-1.0 / (sampleRate * 0.150));
         staticGainSmoothed.reset(sampleRate, smoothingSeconds);
         staticGainSmoothed.setCurrentAndTargetValue(1.0f);
     }
@@ -71,7 +76,7 @@ public:
                                settings.highSlopeDbPerOctave);
 
         detector.setParameters(settings.detectorMode, settings.attackMs, settings.releaseMs);
-        detector.setAutoRelease(settings.autoRelease);
+        detector.setAutoRelease(settings.autoRelease || settings.dynamicsMode == 1);
         staticGainSmoothed.setTargetValue(juce::Decibels::decibelsToGain(settings.staticGainDb));
     }
 
@@ -89,6 +94,11 @@ public:
             extractor.reset();
 
         detector.reset();
+        meteredGainReductionDb = 0.0f;
+        meterFifoWriteIndex.store(0, std::memory_order_relaxed);
+        meterFifoReadIndex.store(0, std::memory_order_relaxed);
+        currentGainReductionDb.store(0.0f, std::memory_order_relaxed);
+        currentEnvelopeDb.store(-100.0f, std::memory_order_relaxed);
     }
 
     void extractBlock(const juce::AudioBuffer<float>& audioInput,
@@ -131,6 +141,7 @@ public:
     {
         const auto numChannels = std::min({ detectorBuffer.getNumChannels(), audioBuffer.getNumChannels(), maximumChannels });
         const auto numSamples = std::min({ detectorBuffer.getNumSamples(), audioBuffer.getNumSamples(), maximumNumSamples });
+        auto latestEnvelopeDb = -100.0f;
 
         for (int sample = 0; sample < numSamples; ++sample)
         {
@@ -154,17 +165,28 @@ public:
 
             const auto envelope = detector.processSample(detectorInput);
             const auto envelopeDb = juce::Decibels::gainToDecibels(envelope, -100.0f);
-            const auto dynamicGainDb = currentSettings.dynamicsEnabled
-                                       ? GainComputer::computeGainDb(envelopeDb,
-                                                                     currentSettings.thresholdDb,
-                                                                     currentSettings.ratio,
-                                                                     currentSettings.kneeDb,
-                                                                     currentSettings.rangeDb)
-                                       : 0.0;
+            auto dynamicGainDb = 0.0;
+
+            if (currentSettings.dynamicsMode == 2)
+            {
+                dynamicGainDb = GainComputer::computeGainDb(envelopeDb,
+                                                            currentSettings.thresholdDb,
+                                                            currentSettings.ratio,
+                                                            currentSettings.kneeDb,
+                                                            currentSettings.rangeDb);
+            }
+            else if (currentSettings.dynamicsMode == 1)
+            {
+                const auto overThresholdDb = std::max(0.0f, envelopeDb - currentSettings.thresholdDb);
+                const auto amount = std::clamp(overThresholdDb / 24.0f, 0.0f, 1.0f);
+                dynamicGainDb = static_cast<double>(currentSettings.dynamicRangeDb) * amount;
+            }
             const auto staticGain = staticGainSmoothed.getNextValue();
             const auto totalGain = staticGain * juce::Decibels::decibelsToGain(static_cast<float>(dynamicGainDb));
-            currentGainReductionDb = static_cast<float>(dynamicGainDb);
-            currentEnvelopeDb = envelopeDb;
+            const auto meterTarget = static_cast<float>(dynamicGainDb);
+            const auto meterCoefficient = meterTarget < meteredGainReductionDb ? meterAttackCoefficient : meterReleaseCoefficient;
+            meteredGainReductionDb = meterTarget + static_cast<float>(meterCoefficient) * (meteredGainReductionDb - meterTarget);
+            latestEnvelopeDb = envelopeDb;
 
             for (int channel = 0; channel < numChannels; ++channel)
             {
@@ -172,25 +194,81 @@ public:
                 samples[sample] *= totalGain;
             }
         }
+
+        if (numSamples > 0)
+            pushMeterReading(meteredGainReductionDb, latestEnvelopeDb);
     }
 
     float getCurrentGainReductionDb() const noexcept
     {
-        return currentGainReductionDb;
+        updateMeterCache();
+        return currentGainReductionDb.load(std::memory_order_relaxed);
     }
 
     float getCurrentEnvelopeDb() const noexcept
     {
-        return currentEnvelopeDb;
+        updateMeterCache();
+        return currentEnvelopeDb.load(std::memory_order_relaxed);
     }
 
 private:
+    static constexpr int meterFifoCapacity = 128;
+
+    void pushMeterReading(float gainReductionDb, float envelopeDb) noexcept
+    {
+        const auto write = meterFifoWriteIndex.load(std::memory_order_relaxed);
+        const auto nextWrite = (write + 1) % meterFifoCapacity;
+
+        if (nextWrite == meterFifoReadIndex.load(std::memory_order_acquire))
+            return;
+
+        meterFifoData[static_cast<std::size_t>(write)] = { gainReductionDb, envelopeDb };
+        meterFifoWriteIndex.store(nextWrite, std::memory_order_release);
+    }
+
+    void updateMeterCache() const noexcept
+    {
+        auto read = meterFifoReadIndex.load(std::memory_order_relaxed);
+        const auto write = meterFifoWriteIndex.load(std::memory_order_acquire);
+        auto hasReading = false;
+        float gainReductionDb = 0.0f;
+        float envelopeDb = -100.0f;
+
+        while (read != write)
+        {
+            const auto reading = meterFifoData[static_cast<std::size_t>(read)];
+            gainReductionDb = reading.gainReductionDb;
+            envelopeDb = reading.envelopeDb;
+            hasReading = true;
+            read = (read + 1) % meterFifoCapacity;
+        }
+
+        if (! hasReading)
+            return;
+
+        meterFifoReadIndex.store(read, std::memory_order_release);
+        currentGainReductionDb.store(gainReductionDb, std::memory_order_relaxed);
+        currentEnvelopeDb.store(envelopeDb, std::memory_order_relaxed);
+    }
+
+    struct MeterReading
+    {
+        float gainReductionDb = 0.0f;
+        float envelopeDb = -100.0f;
+    };
+
     std::array<RegionExtractionFilter, maximumChannels> audioExtractors;
     std::array<RegionExtractionFilter, maximumChannels> detectorExtractors;
     EnvelopeDetector detector;
     RegionDynamicsSettings currentSettings;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> staticGainSmoothed { 1.0f };
-    float currentGainReductionDb = 0.0f;
-    float currentEnvelopeDb = -100.0f;
+    double meterAttackCoefficient = 0.0;
+    double meterReleaseCoefficient = 0.0;
+    float meteredGainReductionDb = 0.0f;
+    mutable std::atomic<float> currentGainReductionDb { 0.0f };
+    mutable std::atomic<float> currentEnvelopeDb { -100.0f };
+    std::array<MeterReading, meterFifoCapacity> meterFifoData {};
+    std::atomic<int> meterFifoWriteIndex { 0 };
+    mutable std::atomic<int> meterFifoReadIndex { 0 };
 };
 }
