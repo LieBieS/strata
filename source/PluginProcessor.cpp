@@ -179,6 +179,10 @@ StrataAudioProcessor::StrataAudioProcessor()
     dryWetParameter = parameters.getRawParameterValue("dryWet");
     modeParameter = parameters.getRawParameterValue("mode");
     msEncodeParameter = parameters.getRawParameterValue("msEncode");
+    parameterBandIndices.fill(-1);
+    parameterKinds.fill(BandParameterKind::none);
+    parametersByIndex.fill(nullptr);
+
     for (std::size_t index = 0; index < strata::BandModel::maxBands; ++index)
     {
         const auto prefix = "band" + juce::String(index);
@@ -204,6 +208,43 @@ StrataAudioProcessor::StrataAudioProcessor()
         bandLookaheadParameters[index] = parameters.getRawParameterValue(prefix + "Lookahead");
         bandRoutingParameters[index] = parameters.getRawParameterValue(prefix + "Routing");
     }
+
+    for (std::size_t index = 0; index < strata::BandModel::maxBands; ++index)
+    {
+        const std::array<std::pair<const char*, BandParameterKind>, 4> mirrored {
+            std::pair { "Active", BandParameterKind::active },
+            std::pair { "Gain", BandParameterKind::gain },
+            std::pair { "Shape", BandParameterKind::shape },
+            std::pair { "Type", BandParameterKind::type }
+        };
+
+        for (const auto& [suffix, kind] : mirrored)
+        {
+            auto* parameter = bandParameter(static_cast<int>(index), suffix);
+
+            if (parameter == nullptr)
+                continue;
+
+            const auto parameterIndex = parameter->getParameterIndex();
+
+            if (parameterIndex < 0 || parameterIndex >= maximumParameterIndices)
+                continue;
+
+            parameterBandIndices[static_cast<std::size_t>(parameterIndex)] = static_cast<int>(index);
+            parameterKinds[static_cast<std::size_t>(parameterIndex)] = kind;
+            parametersByIndex[static_cast<std::size_t>(parameterIndex)] = parameter;
+            parameter->addListener(this);
+        }
+
+        updateCachedBandBits(static_cast<int>(index));
+    }
+}
+
+StrataAudioProcessor::~StrataAudioProcessor()
+{
+    for (auto* parameter : parametersByIndex)
+        if (parameter != nullptr)
+            parameter->removeListener(this);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout StrataAudioProcessor::createParameterLayout()
@@ -427,6 +468,73 @@ bool StrataAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
     return layouts.getMainOutputChannelSet() == layouts.getMainInputChannelSet();
 }
 
+void StrataAudioProcessor::parameterValueChanged(int parameterIndex, float newValue)
+{
+    if (parameterIndex < 0 || parameterIndex >= maximumParameterIndices)
+        return;
+
+    const auto bandIndex = parameterBandIndices[static_cast<std::size_t>(parameterIndex)];
+    const auto kind = parameterKinds[static_cast<std::size_t>(parameterIndex)];
+
+    if (bandIndex < 0 || kind == BandParameterKind::none)
+        return;
+
+    const auto* parameter = parametersByIndex[static_cast<std::size_t>(parameterIndex)];
+    const auto denormalisedValue = parameter != nullptr ? parameter->convertFrom0to1(newValue) : newValue;
+    updateCachedBandBits(bandIndex, kind, denormalisedValue);
+}
+
+void StrataAudioProcessor::parameterGestureChanged(int, bool)
+{
+}
+
+void StrataAudioProcessor::updateCachedBandBits(int index,
+                                                BandParameterKind changedKind,
+                                                float changedValue) noexcept
+{
+    if (index < 0 || index >= static_cast<int>(strata::BandModel::maxBands))
+        return;
+
+    const auto slot = static_cast<std::size_t>(index);
+    const auto bit = static_cast<std::uint32_t>(1) << slot;
+    const auto activeValue = changedKind == BandParameterKind::active
+                             ? changedValue
+                             : bandActiveParameters[slot]->load(std::memory_order_relaxed);
+    const auto typeValue = changedKind == BandParameterKind::type
+                           ? changedValue
+                           : bandTypeParameters[slot]->load(std::memory_order_relaxed);
+    const auto shapeValue = changedKind == BandParameterKind::shape
+                            ? changedValue
+                            : bandShapeParameters[slot]->load(std::memory_order_relaxed);
+    const auto gainDb = changedKind == BandParameterKind::gain
+                        ? changedValue
+                        : bandGainParameters[slot]->load(std::memory_order_relaxed);
+    const auto active = activeValue >= 0.5f;
+    const auto isRegion = juce::roundToInt(typeValue) == 1;
+    const auto shape = shapeFromParameter(shapeValue);
+    const auto shapeIsNonUnity = shape == strata::TPTShape::lowCut
+                                 || shape == strata::TPTShape::highCut
+                                 || shape == strata::TPTShape::notch
+                                 || shape == strata::TPTShape::bandPass;
+    const auto staticParametersNeedProcessing = active && ! isRegion
+                                                && (shapeIsNonUnity || std::abs(gainDb) > 0.0001f);
+
+    if (active)
+        cachedActiveBandBits.fetch_or(bit, std::memory_order_relaxed);
+    else
+        cachedActiveBandBits.fetch_and(~bit, std::memory_order_relaxed);
+
+    if (active && isRegion)
+        cachedRegionBandBits.fetch_or(bit, std::memory_order_relaxed);
+    else
+        cachedRegionBandBits.fetch_and(~bit, std::memory_order_relaxed);
+
+    if (staticParametersNeedProcessing)
+        cachedStaticParameterBits.fetch_or(bit, std::memory_order_relaxed);
+    else
+        cachedStaticParameterBits.fetch_and(~bit, std::memory_order_relaxed);
+}
+
 strata::RegionDynamicsSettings StrataAudioProcessor::regionSettingsForBand(int index) const noexcept
 {
     const auto slot = static_cast<std::size_t>(index);
@@ -443,10 +551,12 @@ strata::RegionDynamicsSettings StrataAudioProcessor::regionSettingsForBand(int i
     settings.releaseMs = bandReleaseParameters[slot]->load(std::memory_order_relaxed);
     settings.autoRelease = bandAutoReleaseParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
     settings.rangeDb = bandRangeParameters[slot]->load(std::memory_order_relaxed);
+    settings.dynamicRangeDb = bandDynamicRangeParameters[slot]->load(std::memory_order_relaxed);
     settings.detectorMode = juce::roundToInt(bandDetectorParameters[slot]->load(std::memory_order_relaxed)) == 1
                             ? strata::DetectorMode::rms
                             : strata::DetectorMode::peak;
-    settings.dynamicsEnabled = juce::roundToInt(bandDynamicsModeParameters[slot]->load(std::memory_order_relaxed)) == 2;
+    settings.dynamicsMode = juce::roundToInt(bandDynamicsModeParameters[slot]->load(std::memory_order_relaxed));
+    settings.dynamicsEnabled = settings.dynamicsMode != 0;
     return settings;
 }
 
@@ -502,19 +612,11 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     if (midSideActive)
         encodeMidSide(buffer);
 
-    auto hasActiveRegion = false;
+    const auto activeBandBits = cachedActiveBandBits.load(std::memory_order_relaxed);
+    const auto regionBandBits = cachedRegionBandBits.load(std::memory_order_relaxed);
+    auto staticProcessingBits = cachedStaticParameterBits.load(std::memory_order_relaxed) | staticTailBits;
 
-    for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
-    {
-        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
-        const auto isRegion = juce::roundToInt(bandTypeParameters[index]->load(std::memory_order_relaxed)) == 1;
-
-        if (active && isRegion)
-        {
-            hasActiveRegion = true;
-            break;
-        }
-    }
+    const auto hasActiveRegion = (activeBandBits & regionBandBits) != 0;
 
     if (hasActiveRegion)
     {
@@ -523,10 +625,9 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
         for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
         {
-            const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
-            const auto isRegion = juce::roundToInt(bandTypeParameters[index]->load(std::memory_order_relaxed)) == 1;
+            const auto bit = static_cast<std::uint32_t>(1) << index;
 
-            if (! active || ! isRegion)
+            if ((activeBandBits & bit) == 0 || (regionBandBits & bit) == 0)
                 continue;
 
             auto& regionBand = regionDynamicsBands[index];
@@ -590,19 +691,21 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
-    for (std::size_t index = 0; index < staticEqBands.size(); ++index)
+    for (std::size_t index = 0; index < staticEqBands.size() && staticProcessingBits != 0; ++index)
     {
-        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
-        const auto isRegion = juce::roundToInt(bandTypeParameters[index]->load(std::memory_order_relaxed)) == 1;
+        const auto bit = static_cast<std::uint32_t>(1) << index;
 
-        if (isRegion)
+        if ((staticProcessingBits & bit) == 0)
         {
-            staticEqBands[index].processBlock(buffer, false);
+            staticEqBands[index].processUnityBypass();
             continue;
         }
+        const auto active = (activeBandBits & bit) != 0;
+        const auto isRegion = (regionBandBits & bit) != 0;
 
-        if (! active)
+        if (isRegion || ! active)
         {
+            staticTailBits &= ~bit;
             staticEqBands[index].processBlock(buffer, false);
             continue;
         }
@@ -614,6 +717,11 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                                              bandQParameters[index]->load(std::memory_order_relaxed),
                                              gainDb,
                                              slopeFromParameter(bandSlopeParameters[index]->load(std::memory_order_relaxed)));
+
+        if (staticEqBands[index].requiresProcessing())
+            staticTailBits |= bit;
+        else
+            staticTailBits &= ~bit;
 
         if (! staticEqBands[index].requiresProcessing())
         {
@@ -705,15 +813,30 @@ strata::BandVisualState StrataAudioProcessor::getVisualBandState(int index) cons
         return {};
 
     const auto slot = static_cast<std::size_t>(index);
-    return {
-        bandActiveParameters[slot]->load(std::memory_order_relaxed) >= 0.5f,
-        bandFrequencyParameters[slot]->load(std::memory_order_relaxed),
-        bandGainParameters[slot]->load(std::memory_order_relaxed),
-        bandQParameters[slot]->load(std::memory_order_relaxed),
-        shapeFromParameter(bandShapeParameters[slot]->load(std::memory_order_relaxed)),
-        slopeFromParameter(bandSlopeParameters[slot]->load(std::memory_order_relaxed)),
-        bandDynamicRangeParameters[slot]->load(std::memory_order_relaxed)
-    };
+    strata::BandVisualState state;
+    state.active = bandActiveParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    state.frequencyHz = bandFrequencyParameters[slot]->load(std::memory_order_relaxed);
+    state.gainDb = bandGainParameters[slot]->load(std::memory_order_relaxed);
+    state.q = bandQParameters[slot]->load(std::memory_order_relaxed);
+    state.shape = shapeFromParameter(bandShapeParameters[slot]->load(std::memory_order_relaxed));
+    state.slopeDbPerOctave = slopeFromParameter(bandSlopeParameters[slot]->load(std::memory_order_relaxed));
+    state.dynamicRangeDb = bandDynamicRangeParameters[slot]->load(std::memory_order_relaxed);
+    state.isRegion = juce::roundToInt(bandTypeParameters[slot]->load(std::memory_order_relaxed)) == 1;
+    state.lowFrequencyHz = bandLowFrequencyParameters[slot]->load(std::memory_order_relaxed);
+    state.highFrequencyHz = bandHighFrequencyParameters[slot]->load(std::memory_order_relaxed);
+    state.dynamicsMode = juce::roundToInt(bandDynamicsModeParameters[slot]->load(std::memory_order_relaxed));
+    state.thresholdDb = bandThresholdParameters[slot]->load(std::memory_order_relaxed);
+    state.ratio = bandRatioParameters[slot]->load(std::memory_order_relaxed);
+    state.kneeDb = bandKneeParameters[slot]->load(std::memory_order_relaxed);
+    state.attackMs = bandAttackParameters[slot]->load(std::memory_order_relaxed);
+    state.releaseMs = bandReleaseParameters[slot]->load(std::memory_order_relaxed);
+    state.rangeDb = bandRangeParameters[slot]->load(std::memory_order_relaxed);
+    state.gainReductionDb = getRegionGainReductionDb(index);
+    state.envelopeDb = getRegionEnvelopeDb(index);
+    state.routing = juce::roundToInt(bandRoutingParameters[slot]->load(std::memory_order_relaxed));
+    state.detector = juce::roundToInt(bandDetectorParameters[slot]->load(std::memory_order_relaxed));
+    state.lookahead = juce::roundToInt(bandLookaheadParameters[slot]->load(std::memory_order_relaxed));
+    return state;
 }
 
 double StrataAudioProcessor::getVisualSampleRate() const
@@ -766,6 +889,43 @@ int StrataAudioProcessor::createPointBand(float frequencyHz, float gainDb)
     }
 
     return -1;
+}
+
+int StrataAudioProcessor::createRegionBand(float lowFrequencyHz, float highFrequencyHz)
+{
+    for (int index = 0; index < static_cast<int>(strata::BandModel::maxBands); ++index)
+    {
+        if (bandActiveParameters[static_cast<std::size_t>(index)]->load(std::memory_order_relaxed) >= 0.5f)
+            continue;
+
+        setBandParameterValue(index, "Type", 1.0f);
+        setBandRegionFrequencies(index, lowFrequencyHz, highFrequencyHz);
+        setBandParameterValue(index, "DynamicsMode", 2.0f);
+        setBandParameterValue(index, "Threshold", -24.0f);
+        setBandParameterValue(index, "Ratio", 4.0f);
+        setBandParameterValue(index, "Knee", 6.0f);
+        setBandParameterValue(index, "Attack", 10.0f);
+        setBandParameterValue(index, "Release", 100.0f);
+        setBandParameterValue(index, "Range", 60.0f);
+        setBandParameterNormalised(index, "Active", 1.0f);
+        selectBand(index);
+        return index;
+    }
+
+    return -1;
+}
+
+void StrataAudioProcessor::setBandType(int index, bool isRegion)
+{
+    setBandParameterValue(index, "Type", isRegion ? 1.0f : 0.0f);
+}
+
+void StrataAudioProcessor::setBandRegionFrequencies(int index, float lowFrequencyHz, float highFrequencyHz)
+{
+    const auto low = juce::jlimit(20.0f, 19900.0f, std::min(lowFrequencyHz, highFrequencyHz));
+    const auto high = juce::jlimit(low * 1.02f, 20000.0f, std::max(lowFrequencyHz, highFrequencyHz));
+    setBandParameterValue(index, "LowFrequency", low);
+    setBandParameterValue(index, "HighFrequency", high);
 }
 
 void StrataAudioProcessor::deleteBand(int index)
@@ -847,16 +1007,34 @@ void StrataAudioProcessor::setBandDynamicRange(int index, float rangeDb)
     setBandParameterValue(index, "DynamicRange", rangeDb);
 }
 
+void StrataAudioProcessor::setBandDynamicsControl(int index, const char* control, float value)
+{
+    static constexpr const char* controls[] = {
+        "DynamicsMode", "Threshold", "Ratio", "Knee", "Attack", "Release", "Range",
+        "DynamicRange", "Detector", "Lookahead", "Routing", "AutoRelease"
+    };
+
+    for (const auto* suffix : controls)
+        if (juce::String(control) == suffix)
+        {
+            if (juce::String(control) == "AutoRelease")
+                setBandParameterNormalised(index, suffix, value >= 0.5f ? 1.0f : 0.0f);
+            else
+                setBandParameterValue(index, suffix, value);
+            return;
+        }
+}
+
 void StrataAudioProcessor::beginBandGesture(int index)
 {
-    for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange" })
+    for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange", "LowFrequency", "HighFrequency" })
         if (auto* parameter = bandParameter(index, suffix))
             parameter->beginChangeGesture();
 }
 
 void StrataAudioProcessor::endBandGesture(int index)
 {
-    for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange" })
+    for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange", "LowFrequency", "HighFrequency" })
         if (auto* parameter = bandParameter(index, suffix))
             parameter->endChangeGesture();
 }

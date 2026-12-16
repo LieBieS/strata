@@ -13,6 +13,21 @@ struct BandVisualState
     TPTShape shape = TPTShape::bell;
     int slopeDbPerOctave = 12;
     float dynamicRangeDb = 0.0f;
+    bool isRegion = false;
+    float lowFrequencyHz = 20.0f;
+    float highFrequencyHz = 20000.0f;
+    int dynamicsMode = 0;
+    float thresholdDb = -24.0f;
+    float ratio = 4.0f;
+    float kneeDb = 6.0f;
+    float attackMs = 10.0f;
+    float releaseMs = 100.0f;
+    float rangeDb = 60.0f;
+    float gainReductionDb = 0.0f;
+    float envelopeDb = -100.0f;
+    int routing = 0;
+    int detector = 0;
+    int lookahead = 0;
 };
 
 class BandVisualStateProvider

@@ -10,6 +10,7 @@ public:
     virtual ~BandInteractionController() = default;
 
     virtual int createPointBand(float frequencyHz, float gainDb) = 0;
+    virtual int createRegionBand(float lowFrequencyHz, float highFrequencyHz) = 0;
     virtual void deleteBand(int index) = 0;
     virtual void selectBand(int index) = 0;
     virtual void toggleBandSelection(int index) = 0;
@@ -21,6 +22,9 @@ public:
     virtual void setBandShape(int index, TPTShape shape) = 0;
     virtual void setBandSlope(int index, int slopeDbPerOctave) = 0;
     virtual void setBandDynamicRange(int index, float rangeDb) = 0;
+    virtual void setBandType(int index, bool isRegion) = 0;
+    virtual void setBandRegionFrequencies(int index, float lowFrequencyHz, float highFrequencyHz) = 0;
+    virtual void setBandDynamicsControl(int index, const char* control, float value) = 0;
     virtual void beginBandGesture(int index) = 0;
     virtual void endBandGesture(int index) = 0;
 };

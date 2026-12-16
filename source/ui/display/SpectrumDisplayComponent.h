@@ -66,7 +66,14 @@ private:
                        juce::Rectangle<float> bounds,
                        const BandVisualState& band,
                        int index,
-                       double sampleRate) const;
+                       double sampleRate,
+                       bool dense) const;
+    void drawRegionBand(juce::Graphics& graphics,
+                        juce::Rectangle<float> bounds,
+                        const BandVisualState& band,
+                        int index,
+                        bool dense) const;
+    int hitTestRegionEdge(juce::Point<float> position, int& edge) const;
     void drawCompositeCurve(juce::Graphics& graphics,
                             juce::Rectangle<float> bounds,
                             std::span<const BandVisualState> bands,
@@ -82,6 +89,9 @@ private:
     const BandVisualStateProvider& bandProvider;
     BandInteractionController* interactionController = nullptr;
     int draggedBand = -1;
+    int draggedEdge = 0;
+    float dragStartLowFrequencyHz = 20.0f;
+    float dragStartHighFrequencyHz = 20000.0f;
     juce::Point<float> dragStartPosition;
     float dragStartFrequencyHz = 1000.0f;
     float dragStartGainDb = 0.0f;
