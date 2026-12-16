@@ -36,13 +36,21 @@ StrataLookAndFeel::StrataLookAndFeel()
 
 juce::Slider::SliderLayout StrataLookAndFeel::getSliderLayout(juce::Slider& slider)
 {
+    if (slider.getSliderStyle() == juce::Slider::LinearHorizontal
+        && slider.getTextBoxPosition() == juce::Slider::NoTextBox)
+    {
+        juce::Slider::SliderLayout layout;
+        layout.sliderBounds = slider.getLocalBounds();
+        return layout;
+    }
+
     if (slider.getSliderStyle() == juce::Slider::RotaryVerticalDrag
         && slider.getTextBoxPosition() == juce::Slider::TextBoxBelow)
     {
         juce::Slider::SliderLayout layout;
         auto local = slider.getLocalBounds();
-        layout.sliderBounds = local.withY(12).withHeight(52);
-        layout.textBoxBounds = local.withY(65).withHeight(13)
+        layout.sliderBounds = local.withY(18).withHeight(52);
+        layout.textBoxBounds = local.withY(80).withHeight(13)
                                     .withSizeKeepingCentre(juce::jmin(58, local.getWidth()), 13);
         return layout;
     }
@@ -65,15 +73,134 @@ void StrataLookAndFeel::drawLinearSlider(juce::Graphics& graphics,
     const auto alpha = slider.isEnabled() ? 1.0f : 0.42f;
     graphics.setColour(juce::Colour(0xff1a212c).withAlpha(alpha));
     graphics.fillRoundedRectangle(bounds, bounds.getHeight() * 0.5f);
-    graphics.setColour(juce::Colour(0xff273241).withAlpha(alpha));
-    graphics.drawRoundedRectangle(bounds.reduced(0.5f), bounds.getHeight() * 0.5f, 1.0f);
 
     const auto text = slider.textFromValueFunction != nullptr
                       ? slider.textFromValueFunction(slider.getValue())
                       : juce::String(slider.getValue(), 1);
-    graphics.setColour(juce::Colour(0xffd7e2ec).withAlpha(alpha));
-    graphics.setFont(juce::Font { juce::FontOptions(9.0f, juce::Font::bold) });
+    graphics.setColour(juce::Colour(0xff9fadc0).withAlpha(alpha));
+    graphics.setFont(juce::Font { juce::FontOptions(11.0f) });
     graphics.drawText(text, bounds.toNearestInt(), juce::Justification::centred, false);
+}
+
+namespace
+{
+void fillArrowHead(juce::Graphics& graphics, juce::Point<float> tip,
+                   juce::Point<float> direction, float size)
+{
+    const auto length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
+    const auto unit = length > 0.0001f ? direction / length : juce::Point<float>(1.0f, 0.0f);
+    const auto perpendicular = juce::Point<float>(-unit.y, unit.x);
+    juce::Path head;
+    head.addTriangle(tip,
+                     tip - unit * size + perpendicular * size * 0.62f,
+                     tip - unit * size - perpendicular * size * 0.62f);
+    graphics.fillPath(head);
+}
+
+void drawCurvedArrow(juce::Graphics& graphics, juce::Rectangle<float> bounds,
+                     bool counterClockwise)
+{
+    const auto centre = bounds.getCentre();
+    constexpr float radius = 6.0f;
+    const auto degrees = [](float value) { return juce::degreesToRadians(value); };
+
+    // Undo opens upper-right with the head at top pointing left; redo mirrors it.
+    const float arcStart = degrees(counterClockwise ? 340.0f : 60.0f);
+    const float arcSweep = degrees(320.0f);
+    const float headAngle = degrees(counterClockwise ? 272.0f : 268.0f);
+
+    juce::Path arc;
+    const int segments = 28;
+
+    for (int segment = 0; segment <= segments; ++segment)
+    {
+        const auto angle = arcStart + arcSweep * static_cast<float>(segment) / segments;
+        const auto point = centre + juce::Point<float>(std::cos(angle) * radius,
+                                                       std::sin(angle) * radius);
+
+        if (segment == 0)
+            arc.startNewSubPath(point);
+        else
+            arc.lineTo(point);
+    }
+
+    juce::PathStrokeType stroke(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    graphics.strokePath(arc, stroke);
+
+    const auto tip = centre + juce::Point<float>(std::cos(headAngle) * radius,
+                                                 std::sin(headAngle) * radius);
+    const auto tangent = counterClockwise
+                         ? juce::Point<float>(std::sin(headAngle), -std::cos(headAngle))
+                         : juce::Point<float>(-std::sin(headAngle), std::cos(headAngle));
+    fillArrowHead(graphics, tip + tangent * 0.4f, tangent, 4.6f);
+}
+
+void drawGearGlyph(juce::Graphics& graphics, juce::Rectangle<float> bounds)
+{
+    const auto centre = bounds.getCentre();
+    constexpr float radius = 5.4f;
+
+    juce::Path outline;
+    outline.addEllipse(centre.x - radius, centre.y - radius, radius * 2.0f, radius * 2.0f);
+    juce::PathStrokeType stroke(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    graphics.strokePath(outline, stroke);
+
+    juce::Path teeth;
+
+    for (int tooth = 0; tooth < 8; ++tooth)
+    {
+        const auto angle = juce::degreesToRadians(static_cast<float>(tooth) * 45.0f);
+        const auto inner = centre + juce::Point<float>(std::cos(angle) * (radius - 0.6f),
+                                                       std::sin(angle) * (radius - 0.6f));
+        const auto outer = centre + juce::Point<float>(std::cos(angle) * (radius + 1.9f),
+                                                       std::sin(angle) * (radius + 1.9f));
+        teeth.startNewSubPath(inner);
+        teeth.lineTo(outer);
+    }
+
+    graphics.strokePath(teeth, juce::PathStrokeType(1.3f, juce::PathStrokeType::mitered,
+                                                  juce::PathStrokeType::rounded));
+
+    juce::Path centreHole;
+    centreHole.addEllipse(centre.x - 1.6f, centre.y - 1.6f, 3.2f, 3.2f);
+    graphics.fillPath(centreHole);
+}
+}
+
+void StrataLookAndFeel::drawButtonText(juce::Graphics& graphics,
+                                       juce::TextButton& button,
+                                       bool shouldDrawButtonAsHighlighted,
+                                       bool shouldDrawButtonAsDown)
+{
+    const auto name = button.getName();
+
+    if (name == "strata.icon.undo" || name == "strata.icon.redo"
+        || name == "strata.icon.gear")
+    {
+        auto colour = button.findColour(button.isEnabled()
+                                        ? (button.getToggleState() || shouldDrawButtonAsDown
+                                               ? juce::TextButton::textColourOnId
+                                               : juce::TextButton::textColourOffId)
+                                        : juce::TextButton::textColourOffId);
+
+        if (! button.isEnabled())
+            colour = colour.withAlpha(0.35f);
+
+        graphics.setColour(colour);
+        const auto area = button.getLocalBounds().toFloat().reduced(5.0f);
+
+        if (name == "strata.icon.undo")
+            drawCurvedArrow(graphics, area, true);
+        else if (name == "strata.icon.redo")
+            drawCurvedArrow(graphics, area, false);
+        else
+            drawGearGlyph(graphics, area);
+
+        return;
+    }
+
+    LookAndFeel_V4::drawButtonText(graphics, button, shouldDrawButtonAsHighlighted,
+                                   shouldDrawButtonAsDown);
 }
 
 void StrataLookAndFeel::drawRotarySlider(juce::Graphics& graphics,
@@ -86,7 +213,7 @@ void StrataLookAndFeel::drawRotarySlider(juce::Graphics& graphics,
     auto bounds = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y),
                                          static_cast<float>(width), static_cast<float>(height));
     const auto centre = bounds.getCentre();
-    const auto radius = juce::jmin(16.0f, juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.5f);
+    const auto radius = juce::jmin(17.0f, juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.5f);
     const auto angle = rotaryStartAngle
                        + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
     const auto alpha = slider.isEnabled() ? 1.0f : 0.38f;
@@ -196,13 +323,14 @@ void StrataLookAndFeel::drawComboBox(juce::Graphics& graphics,
 juce::Label* StrataLookAndFeel::createSliderTextBox(juce::Slider& slider)
 {
     auto* label = LookAndFeel_V4::createSliderTextBox(slider);
-    label->setFont(juce::Font { juce::FontOptions(8.4f, juce::Font::bold) });
+    label->setFont(juce::Font { juce::FontOptions(9.0f) });
     return label;
 }
 
-juce::Font StrataLookAndFeel::getTextButtonFont(juce::TextButton&, int)
+juce::Font StrataLookAndFeel::getTextButtonFont(juce::TextButton&, int buttonHeight)
 {
-    return juce::Font { juce::FontOptions(9.2f, juce::Font::bold) };
+    return juce::Font { juce::FontOptions(juce::jlimit(8.0f, 11.0f,
+                                                     static_cast<float>(buttonHeight) * 0.55f)) };
 }
 
 juce::Font StrataLookAndFeel::getComboBoxFont(juce::ComboBox&)

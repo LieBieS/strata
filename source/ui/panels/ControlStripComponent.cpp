@@ -9,23 +9,66 @@ constexpr std::array<const char*, 8> shapeNames {
     "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt", "Band Pass"
 };
 
+// Saturation pills are ordered Tube, Tape, Clean in the Concept F strip; the
+// underlying model indices are Clean=0, Tube=1, Tape=2.
+constexpr std::array<int, 3> saturationModelForButton { 1, 2, 0 };
+// Route pills map Mid->1, St(Stereo)->0, Side->2.
+constexpr std::array<int, 3> routingForButton { 1, 0, 2 };
+
 juce::String shapeName(TPTShape shape)
 {
     const auto index = std::clamp(static_cast<int>(shape), 0, static_cast<int>(shapeNames.size()) - 1);
     return shapeNames[static_cast<std::size_t>(index)];
 }
 
+juce::String compactNumber(double value, int decimals)
+{
+    auto text = juce::String(value, decimals);
+
+    while (text.contains(".") && text.endsWith("0"))
+        text = text.dropLastCharacters(1);
+
+    if (text.endsWith("."))
+        text = text.dropLastCharacters(1);
+
+    return text;
+}
+
 juce::String frequencyText(double value)
 {
     if (value >= 1000.0)
-        return juce::String(value / 1000.0, 2) + " kHz";
+        return compactNumber(value / 1000.0, 2) + " kHz";
 
-    return juce::String(value, 1) + " Hz";
+    return compactNumber(value, 1) + " Hz";
+}
+
+juce::String utf8(const char* text)
+{
+    return juce::String(juce::CharPointer_UTF8(text));
 }
 
 juce::String decibelText(double value)
 {
-    return juce::String(value, 1) + " dB";
+    if (std::abs(value) < 0.05)
+        return "0.0 dB";
+
+    auto text = juce::String(value, 1);
+
+    if (text.endsWith(".0"))
+        text = text.dropLastCharacters(2);
+
+    return (value > 0.0 ? "+" : "") + text + " dB";
+}
+
+juce::String modeDetailName(int dynamicsMode)
+{
+    if (dynamicsMode == 2)
+        return "full dyn";
+
+    if (dynamicsMode == 1)
+        return "dyneq";
+
+    return "static";
 }
 }
 
@@ -37,10 +80,12 @@ ControlStripComponent::ControlStripComponent(const BandVisualStateProvider& band
     setLookAndFeel(&sharedStrataLookAndFeel());
     addAndMakeVisible(identityLabel);
     addAndMakeVisible(identityDetailLabel);
-    identityLabel.setColour(juce::Label::textColourId, juce::Colour(0xffdde8f2));
-    identityLabel.setFont(juce::Font { juce::FontOptions(10.5f, juce::Font::bold) });
+    identityLabel.setColour(juce::Label::textColourId, juce::Colour(0xff4d5a6b));
+    identityLabel.setFont(juce::Font { juce::FontOptions(9.0f) });
     identityDetailLabel.setColour(juce::Label::textColourId, juce::Colour(0xff5d6b7d));
-    identityDetailLabel.setFont(juce::Font { juce::FontOptions(8.5f) });
+    identityDetailLabel.setFont(juce::Font { juce::FontOptions(9.0f) });
+    identityDetailLabel.setTooltip("Dynamics mode. Click the mode name to change it.");
+    identityDetailLabel.addMouseListener(this, false);
 
     addAndMakeVisible(shapeSelector);
     addAndMakeVisible(shapeLabel);
@@ -49,78 +94,22 @@ ControlStripComponent::ControlStripComponent(const BandVisualStateProvider& band
     for (std::size_t index = 0; index < shapeNames.size(); ++index)
         shapeSelector.addItem(shapeNames[index], static_cast<int>(index) + 1);
 
-    shapeSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff14232c));
+    shapeSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff1a212c));
     shapeSelector.setColour(juce::ComboBox::textColourId, juce::Colour(0xffc4d2da));
     shapeSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff2b3f4a));
-    shapeSelector.setColour(juce::ComboBox::buttonColourId, juce::Colour(0xff14232c));
+    shapeSelector.setColour(juce::ComboBox::buttonColourId, juce::Colour(0xff1a212c));
     shapeSelector.setColour(juce::ComboBox::arrowColourId, juce::Colour(0xff8fa5af));
     shapeLabel.setJustificationType(juce::Justification::centred);
-    shapeLabel.setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
-    shapeLabel.setFont(juce::Font { juce::FontOptions(8.5f, juce::Font::bold) });
+    shapeLabel.setColour(juce::Label::textColourId, juce::Colour(0xff5d6b7d));
+    shapeLabel.setFont(juce::Font { juce::FontOptions(9.0f) });
     shapeSelector.onChange = [this] { applyShape(shapeSelector.getSelectedItemIndex()); };
     shapeSelector.setTitle("Band shape");
-
 
     setupSlider(frequencySlider, frequencyLabel, "FREQ");
     setupSlider(gainSlider, gainLabel, "GAIN");
     setupSlider(qSlider, qLabel, "Q");
     setupSlider(slopeSlider, slopeLabel, "SLOPE");
-    addAndMakeVisible(dynamicsModeLabel);
-    dynamicsModeLabel.setText("MODE", juce::dontSendNotification);
-    dynamicsModeLabel.setJustificationType(juce::Justification::centred);
-    dynamicsModeLabel.setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
-    dynamicsModeLabel.setFont(juce::Font { juce::FontOptions(8.5f, juce::Font::bold) });
 
-    for (int mode = 0; mode < static_cast<int>(dynamicsModeButtons.size()); ++mode)
-    {
-        auto& button = dynamicsModeButtons[static_cast<std::size_t>(mode)];
-        addAndMakeVisible(button);
-        button.setClickingTogglesState(true);
-        button.setRadioGroupId(4301);
-        button.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f2733));
-        button.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff1d4a44));
-        button.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff9fadc0));
-        button.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff8ff5e4));
-        button.setTitle(button.getButtonText() + " dynamics mode");
-        button.onClick = [this, mode]
-        {
-            if (dynamicsModeButtons[static_cast<std::size_t>(mode)].getToggleState())
-                selectDynamicsMode(mode);
-        };
-    }
-    for (auto* combo : { &routingSelector, &detectorSelector, &lookaheadSelector })
-    {
-        addAndMakeVisible(*combo);
-        combo->setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff14232c));
-        combo->setColour(juce::ComboBox::textColourId, juce::Colour(0xffc4d2da));
-        combo->setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff2b3f4a));
-    }
-
-    for (auto* label : { &routingLabel, &detectorLabel, &lookaheadLabel })
-    {
-        addAndMakeVisible(*label);
-        label->setJustificationType(juce::Justification::centred);
-        label->setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
-        label->setFont(juce::Font { juce::FontOptions(8.5f, juce::Font::bold) });
-    }
-
-    routingLabel.setText("ROUTE", juce::dontSendNotification);
-    detectorLabel.setText("DETECT", juce::dontSendNotification);
-    lookaheadLabel.setText("LOOKAHEAD", juce::dontSendNotification);
-    routingSelector.setTitle("Band routing");
-    detectorSelector.setTitle("Dynamics detector");
-    lookaheadSelector.setTitle("Dynamics lookahead");
-
-    routingSelector.addItemList({ "Stereo", "Mid", "Side", "Left", "Right" }, 1);
-    detectorSelector.addItemList({ "Peak", "RMS" }, 1);
-    lookaheadSelector.addItemList({ "0 ms", "1 ms", "5 ms", "10 ms", "20 ms" }, 1);
-    routingSelector.onChange = [this] { applyDynamicsControl("Routing", routingSelector.getSelectedItemIndex()); };
-    detectorSelector.onChange = [this] { applyDynamicsControl("Detector", detectorSelector.getSelectedItemIndex()); };
-    lookaheadSelector.onChange = [this] { applyDynamicsControl("Lookahead", lookaheadSelector.getSelectedItemIndex()); };
-    addAndMakeVisible(autoReleaseButton);
-    autoReleaseButton.setClickingTogglesState(true);
-    autoReleaseButton.onClick = [this] { applyDynamicsControl("AutoRelease", autoReleaseButton.getToggleState() ? 1.0 : 0.0); };
-    autoReleaseButton.setTitle("Automatic release");
     setupDynamicsSlider(thresholdSlider, thresholdLabel, "THRESH", -60.0, 0.0, 0.1, -24.0);
     setupDynamicsSlider(ratioSlider, ratioLabel, "RATIO", 0.25, 20.0, 0.01, 4.0);
     setupDynamicsSlider(attackSlider, attackLabel, "ATTACK", 0.1, 100.0, 0.1, 10.0);
@@ -128,73 +117,77 @@ ControlStripComponent::ControlStripComponent(const BandVisualStateProvider& band
     setupDynamicsSlider(kneeSlider, kneeLabel, "KNEE", 0.0, 24.0, 0.1, 6.0);
     setupDynamicsSlider(rangeSlider, rangeLabel, "RANGE", 0.0, 60.0, 0.1, 60.0);
 
-    thresholdSlider.textFromValueFunction = [](double value) { return juce::String(value, 1) + " dB"; };
-    kneeSlider.textFromValueFunction = [](double value) { return juce::String(value, 1) + " dB"; };
+    thresholdSlider.textFromValueFunction = [](double value) { return compactNumber(value, 1) + " dB"; };
+    kneeSlider.textFromValueFunction = [](double value) { return compactNumber(value, 1) + " dB"; };
     rangeSlider.textFromValueFunction = [](double value) { return juce::String(value, 1) + " dB"; };
-    ratioSlider.textFromValueFunction = [](double value) { return juce::String(value, 2) + ":1"; };
+    ratioSlider.textFromValueFunction = [](double value) { return compactNumber(value, 2) + ":1"; };
     attackSlider.textFromValueFunction = [](double value) { return juce::String(value, value < 10.0 ? 1 : 0) + " ms"; };
-    releaseSlider.textFromValueFunction = [](double value) { return juce::String(value, value < 100.0 ? 1 : 0) + " ms"; };
-
-    addAndMakeVisible(grLabel);
-    grLabel.setText("GR", juce::dontSendNotification);
-    grLabel.setJustificationType(juce::Justification::centred);
-    grLabel.setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
-    grLabel.setFont(juce::Font { juce::FontOptions(8.5f, juce::Font::bold) });
-    addAndMakeVisible(grValueLabel);
-    grValueLabel.setJustificationType(juce::Justification::centred);
-    grValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xff8ff5e4));
-    grValueLabel.setFont(juce::Font { juce::FontOptions(8.0f, juce::Font::bold) });
-
-    addAndMakeVisible(saturationLabel);
-    saturationLabel.setText("SATURATE", juce::dontSendNotification);
-    saturationLabel.setJustificationType(juce::Justification::centredLeft);
-    saturationLabel.setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
-    saturationLabel.setFont(juce::Font { juce::FontOptions(8.5f, juce::Font::bold) });
-
-    for (int model = 0; model < static_cast<int>(saturationModelButtons.size()); ++model)
+    releaseSlider.textFromValueFunction = [this](double value)
     {
-        auto& button = saturationModelButtons[static_cast<std::size_t>(model)];
-        addAndMakeVisible(button);
-        button.setClickingTogglesState(true);
-        button.setRadioGroupId(4302);
-        button.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f2733));
-        button.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff1d4a44));
-        button.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff9fadc0));
-        button.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff8ff5e4));
-        button.setTitle(button.getButtonText() + " saturation model");
-        button.onClick = [this, model]
+        const auto selected = interactionController.getSelectedBand();
+        const auto autoRelease = selected >= 0 && bandProvider.getVisualBandState(selected).autoRelease;
+
+        if (autoRelease)
+            return juce::String("auto");
+
+        return juce::String(value, value < 100.0 ? 1 : 0) + " ms";
+    };
+
+    addAndMakeVisible(grValueLabel);
+    grValueLabel.setJustificationType(juce::Justification::centredLeft);
+    grValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xff5d6b7d));
+    grValueLabel.setFont(juce::Font { juce::FontOptions(10.0f) });
+
+    auto setupSectionLabel = [this](juce::Label& label, const juce::String& text)
+    {
+        addAndMakeVisible(label);
+        label.setText(text, juce::dontSendNotification);
+        label.setJustificationType(juce::Justification::centredLeft);
+        label.setColour(juce::Label::textColourId, juce::Colour(0xff4d5a6b));
+        label.setFont(juce::Font { juce::FontOptions(9.0f) });
+    };
+
+    setupSectionLabel(staticLabel, "STATIC");
+    setupSectionLabel(saturationLabel, "SATURATE");
+    setupSectionLabel(routeLabel, "ROUTE");
+
+    for (int buttonIndex = 0; buttonIndex < static_cast<int>(saturationModelButtons.size()); ++buttonIndex)
+    {
+        auto& button = saturationModelButtons[static_cast<std::size_t>(buttonIndex)];
+        setupPill(button);
+        button.setTooltip(button.getButtonText() + " saturation model");
+        button.onClick = [this, buttonIndex]
         {
             if (! updatingControls)
-                applySaturationModel(model);
+                applySaturationModel(saturationModelForButton[static_cast<std::size_t>(buttonIndex)]);
+        };
+    }
+
+    for (int buttonIndex = 0; buttonIndex < static_cast<int>(routeButtons.size()); ++buttonIndex)
+    {
+        auto& button = routeButtons[static_cast<std::size_t>(buttonIndex)];
+        setupPill(button);
+        button.setTooltip("Route dynamics to " + button.getButtonText());
+        button.onClick = [this, buttonIndex]
+        {
+            if (! updatingControls)
+                applyRoute(routingForButton[static_cast<std::size_t>(buttonIndex)]);
         };
     }
 
     setupDynamicsSlider(driveSlider, driveLabel, "DRIVE", 0.0, 24.0, 0.1, 0.0);
-    setupDynamicsSlider(mixSlider, mixLabel, "MIX", 0.0, 100.0, 0.1, 100.0);
     setupDynamicsSlider(outputSlider, outputLabel, "OUT", -24.0, 24.0, 0.01, 0.0);
-    driveSlider.textFromValueFunction = [](double value) { return juce::String(value, 1) + " dB"; };
-    mixSlider.textFromValueFunction = [](double value) { return juce::String(value, 0) + "%"; };
+    driveSlider.textFromValueFunction = [](double value)
+    {
+        return juce::String(juce::roundToInt(value / 24.0 * 100.0)) + "%";
+    };
+    driveSlider.valueFromTextFunction = [](const juce::String& text)
+    {
+        return text.retainCharacters("0123456789+-.%").getDoubleValue() * 0.24;
+    };
     outputSlider.textFromValueFunction = decibelText;
     driveSlider.onValueChange = [this] { applyDynamicsControl("SaturationDrive", driveSlider.getValue()); };
-    mixSlider.onValueChange = [this] { applyDynamicsControl("SaturationMix", mixSlider.getValue()); };
     outputSlider.onValueChange = [this] { applyDynamicsControl("OutputGain", outputSlider.getValue()); };
-
-    addAndMakeVisible(oversamplingButton);
-    oversamplingButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f2733));
-    oversamplingButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff1d4a44));
-    oversamplingButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff9fadc0));
-    oversamplingButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff8ff5e4));
-    oversamplingButton.setTitle("Saturation oversampling factor. Click to cycle 2x/4x/8x.");
-    oversamplingButton.onClick = [this] { if (! updatingControls) cycleOversamplingFactor(); };
-
-    addAndMakeVisible(limiterButton);
-    limiterButton.setClickingTogglesState(true);
-    limiterButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f2733));
-    limiterButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff1d4a44));
-    limiterButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff9fadc0));
-    limiterButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff8ff5e4));
-    limiterButton.setTitle("Output limiter");
-    limiterButton.onClick = [this] { if (! updatingControls) applyLimiter(limiterButton.getToggleState()); };
 
     auto frequencyRange = juce::NormalisableRange<double>(20.0, 20000.0);
     frequencyRange.setSkewForCentre(1000.0);
@@ -249,6 +242,11 @@ ControlStripComponent::ControlStripComponent(const BandVisualStateProvider& band
         applyDynamicsControl(isDynEq ? "DynamicRange" : "Range", rangeSlider.getValue());
     };
 
+    for (auto* slider : { &frequencySlider, &gainSlider, &qSlider, &slopeSlider,
+                          &thresholdSlider, &ratioSlider, &attackSlider, &releaseSlider,
+                          &kneeSlider, &rangeSlider, &driveSlider, &outputSlider })
+        slider->updateText();
+
     for (auto* slider : { &frequencySlider, &gainSlider, &qSlider })
     {
         slider->onDragStart = [this, slider]
@@ -276,20 +274,31 @@ void ControlStripComponent::setupSlider(juce::Slider& slider, juce::Label& label
     addAndMakeVisible(label);
     label.setText(text, juce::dontSendNotification);
     label.setJustificationType(juce::Justification::centred);
-    label.setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
-    label.setFont(juce::Font { juce::FontOptions(7.2f, juce::Font::bold) });
+    label.setColour(juce::Label::textColourId, juce::Colour(0xff5d6b7d));
+    label.setFont(juce::Font { juce::FontOptions(9.0f) });
 
     slider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
     slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 58, 13);
     slider.setTitle(text + " control");
     slider.setDescription(text + " value. Drag to adjust or type an exact value in the text box.");
     slider.setWantsKeyboardFocus(true);
-    slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffb8c7cf));
+    slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffc2d0de));
     slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     slider.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xff263842));
     slider.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xff35d6c1));
     slider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffe9f4f4));
+}
+
+void ControlStripComponent::setupPill(juce::TextButton& button)
+{
+    button.setClickingTogglesState(true);
+    button.setWantsKeyboardFocus(false);
+    button.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f2733));
+    button.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff1d4a44));
+    button.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffa3b2c4));
+    button.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff8ff5e4));
+    addAndMakeVisible(button);
 }
 
 void ControlStripComponent::setupDynamicsSlider(juce::Slider& slider, juce::Label& label,
@@ -307,8 +316,6 @@ void ControlStripComponent::setupDynamicsSlider(juce::Slider& slider, juce::Labe
     };
 }
 
-
-
 void ControlStripComponent::selectDynamicsMode(int mode)
 {
     if (mode < 0 || mode > 2)
@@ -317,25 +324,79 @@ void ControlStripComponent::selectDynamicsMode(int mode)
     applyDynamicsControl("DynamicsMode", static_cast<double>(mode));
 }
 
+void ControlStripComponent::mouseDown(const juce::MouseEvent& event)
+{
+    if (event.originalComponent == &identityDetailLabel)
+    {
+        const auto band = bandProvider.getVisualBandState(interactionController.getSelectedBand());
+
+        if (band.isRegion && ! modeDetailText.isEmpty())
+        {
+            const auto font = identityDetailLabel.getFont();
+            const auto fullWidth = juce::GlyphArrangement::getStringWidth(font, identityDetailLabel.getText());
+            const auto modeWidth = juce::GlyphArrangement::getStringWidth(font, modeDetailText);
+            const auto localX = static_cast<float>(event.getEventRelativeTo(&identityDetailLabel).x);
+
+            if (localX >= fullWidth - modeWidth - 6.0f)
+            {
+                showDynamicsModeMenu();
+                return;
+            }
+        }
+    }
+
+    if (event.mods.isRightButtonDown())
+    {
+        const auto selected = interactionController.getSelectedBand();
+
+        if (selected >= 0)
+        {
+            if (! interactionController.isBandSelected(selected))
+            {
+                interactionController.selectBand(selected);
+                interactionController.toggleBandSelection(selected);
+            }
+
+            showBandContextMenu(bandProvider, &interactionController, selected,
+                                event.getScreenPosition());
+        }
+    }
+}
+
+void ControlStripComponent::showDynamicsModeMenu()
+{
+    static constexpr std::array<const char*, 3> modeNames { "Off", "DynEQ", "Full Dynamics" };
+
+    const auto selected = interactionController.getSelectedBand();
+    const auto current = selected >= 0 ? bandProvider.getVisualBandState(selected).dynamicsMode : 0;
+
+    juce::PopupMenu menu;
+
+    for (int mode = 0; mode < static_cast<int>(modeNames.size()); ++mode)
+        menu.addItem(mode + 1, modeNames[static_cast<std::size_t>(mode)], true, current == mode);
+
+    juce::Component::SafePointer<ControlStripComponent> safeThis(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&identityDetailLabel),
+                       [safeThis](int result)
+                       {
+                           if (safeThis != nullptr && result > 0)
+                               safeThis->selectDynamicsMode(result - 1);
+                       });
+}
+
 void ControlStripComponent::setControlVisible(juce::Component& component, bool visible)
 {
     component.setVisible(visible);
     component.setEnabled(visible);
 }
 
-void ControlStripComponent::setDynamicsModeVisual(int mode)
+void ControlStripComponent::placeKnob(juce::Slider& slider, juce::Label& label, int centreX)
 {
-    for (int index = 0; index < static_cast<int>(dynamicsModeButtons.size()); ++index)
-        dynamicsModeButtons[static_cast<std::size_t>(index)].setToggleState(index == mode, juce::dontSendNotification);
-}
-
-int ControlStripComponent::visibleDynamicsMode() const noexcept
-{
-    for (int index = 0; index < static_cast<int>(dynamicsModeButtons.size()); ++index)
-        if (dynamicsModeButtons[static_cast<std::size_t>(index)].getToggleState())
-            return index;
-
-    return -1;
+    const auto centre = juce::roundToInt(static_cast<float>(centreX) * widthScale());
+    slider.setBounds(centre - juce::roundToInt(30 * widthScale()), 0,
+                     juce::roundToInt(60 * widthScale()), 94);
+    label.setBounds(centre - juce::roundToInt(36 * widthScale()), 64,
+                    juce::roundToInt(72 * widthScale()), 11);
 }
 
 void ControlStripComponent::paint(juce::Graphics& graphics)
@@ -346,31 +407,30 @@ void ControlStripComponent::paint(juce::Graphics& graphics)
     {
         const auto separator = separatorBounds[static_cast<std::size_t>(index)];
         graphics.setColour(juce::Colour(0xff1f2733));
-        graphics.drawVerticalLine(separator.getX(), static_cast<float>(separator.getY()), static_cast<float>(separator.getBottom()));
+        graphics.drawVerticalLine(separator.getX(), static_cast<float>(separator.getY()),
+                                  static_cast<float>(separator.getBottom()));
     }
 
-    if (grMeterBounds.getWidth() > 0 && grLabel.isVisible())
+    if (grMeterBounds.getWidth() > 0)
     {
         const auto selected = interactionController.getSelectedBand();
         const auto gr = selected >= 0 ? bandProvider.getVisualBandState(selected).gainReductionDb : 0.0f;
         auto track = grMeterBounds.toFloat();
-        const auto amount = std::clamp(-gr / 12.0f, 0.0f, 1.0f);
-        constexpr int segmentCount = 6;
-        const auto segmentHeight = 5.0f;
-        const auto segmentGap = 2.0f;
+        const auto amount = std::clamp(-gr / 10.0f, 0.0f, 1.0f);
 
-        for (int segment = 0; segment < segmentCount; ++segment)
+        graphics.setColour(juce::Colour(0xff1a212c));
+        graphics.fillRoundedRectangle(track, 2.0f);
+
+        if (amount > 0.001f)
         {
-            auto segmentBounds = juce::Rectangle<float>(track.getX(),
-                                                        track.getBottom() - static_cast<float>(segment + 1) * segmentHeight - static_cast<float>(segment) * segmentGap,
-                                                        track.getWidth(), segmentHeight);
-            const auto lit = static_cast<float>(segment + 1) <= amount * segmentCount + 0.35f;
-            graphics.setColour(lit ? juce::Colour(0xff16f0d8) : juce::Colour(0xff1a212c));
-            graphics.fillRoundedRectangle(segmentBounds, 1.2f);
+            const auto fill = track.withHeight(track.getHeight() * amount);
+            juce::ColourGradient gradient(juce::Colour(0xff5cf0db), fill.getX(), fill.getY(),
+                                          juce::Colour(0xff38e0c8), fill.getX(), fill.getBottom(), false);
+            graphics.setGradientFill(gradient);
+            graphics.fillRoundedRectangle(fill, 2.0f);
         }
     }
 }
-
 
 void ControlStripComponent::resized()
 {
@@ -386,126 +446,80 @@ void ControlStripComponent::resized()
     const auto band = bandProvider.getVisualBandState(primary);
     const auto dynamicsVisible = band.isRegion && band.dynamicsMode != 0;
     const auto fullVisible = band.isRegion && band.dynamicsMode == 2;
-    const auto widthScale = static_cast<float>(getWidth()) / 1180.0f;
-    const auto scaledX = [widthScale](int x)
-    {
-        return juce::roundToInt(static_cast<float>(x) * widthScale);
-    };
-    const auto scaledWidth = [widthScale](int width)
-    {
-        return juce::jmax(18, juce::roundToInt(static_cast<float>(width) * widthScale));
-    };
+    const auto sx = [this](float x) { return juce::roundToInt(x * widthScale()); };
 
-    for (const int x : { 548, 752, 968 })
+    for (const float x : { 426.0f, 525.0f, 755.0f })
     {
         if (separatorCount < static_cast<int>(separatorBounds.size()))
             separatorBounds[static_cast<std::size_t>(separatorCount++)] =
-                juce::Rectangle<int>(scaledX(x), 24, 1, 72);
+                juce::Rectangle<int>(sx(x), 25, 1, 70);
     }
 
-    identityLabel.setBounds(scaledX(17), 43, scaledWidth(126), 15);
-    identityDetailLabel.setBounds(scaledX(17), 59, scaledWidth(126), 12);
-
-    if (! band.isRegion)
-    {
-        shapeLabel.setBounds(scaledX(17), 76, scaledWidth(40), 9);
-        shapeSelector.setBounds(scaledX(55), 73, scaledWidth(82), 20);
-    }
-    else
-    {
-        dynamicsModeLabel.setBounds(scaledX(17), 93, scaledWidth(32), 9);
-        auto pillX = scaledX(48);
-        const std::array<int, 3> widths { 29, 43, 29 };
-
-        for (int mode = 0; mode < static_cast<int>(dynamicsModeButtons.size()); ++mode)
-        {
-            dynamicsModeButtons[static_cast<std::size_t>(mode)].setBounds(
-                pillX, 90, scaledWidth(widths[static_cast<std::size_t>(mode)]), 17);
-            pillX += scaledWidth(widths[static_cast<std::size_t>(mode)]) + 2;
-        }
-    }
-
-    auto placeKnob = [&scaledX, &scaledWidth](juce::Slider& slider, juce::Label& label, int centreX)
-    {
-        const auto centre = scaledX(centreX);
-        slider.setBounds(centre - scaledWidth(30), 0, scaledWidth(60), 84);
-        label.setBounds(centre - scaledWidth(34), 53, scaledWidth(68), 10);
-    };
+    identityLabel.setBounds(sx(14), 40, sx(140), 12);
+    identityDetailLabel.setBounds(sx(14), 55, sx(210), 12);
 
     if (dynamicsVisible)
     {
-        placeKnob(thresholdSlider, thresholdLabel, 143);
+        placeKnob(thresholdSlider, thresholdLabel, 144);
 
         if (fullVisible)
         {
             placeKnob(ratioSlider, ratioLabel, 196);
             placeKnob(attackSlider, attackLabel, 240);
             placeKnob(releaseSlider, releaseLabel, 292);
-            placeKnob(kneeSlider, kneeLabel, 342);
+            placeKnob(kneeSlider, kneeLabel, 344);
         }
         else
         {
-            placeKnob(rangeSlider, rangeLabel, 196);
+            placeKnob(rangeSlider, rangeLabel, 240);
         }
 
-        grLabel.setBounds(scaledX(357), 51, scaledWidth(30), 10);
-        grMeterBounds = juce::Rectangle<int>(scaledX(367), 24, scaledWidth(11), 38);
-        grValueLabel.setBounds(scaledX(384), 26, scaledWidth(58), 11);
+        grMeterBounds = juce::Rectangle<int>(sx(366), 24, sx(10), 72);
+        grValueLabel.setBounds(sx(384), 34, sx(56), 22);
     }
-
-    if (! band.isRegion)
+    else if (band.isRegion)
     {
-        placeKnob(frequencySlider, frequencyLabel, 143);
-        placeKnob(gainSlider, gainLabel, 196);
+        placeKnob(frequencySlider, frequencyLabel, 144);
         placeKnob(qSlider, qLabel, 240);
-        placeKnob(slopeSlider, slopeLabel, 292);
-    }
-    else if (fullVisible)
-    {
-        placeKnob(gainSlider, gainLabel, 499);
+        placeKnob(slopeSlider, slopeLabel, 344);
     }
     else
     {
-        placeKnob(frequencySlider, frequencyLabel, 455);
-        placeKnob(gainSlider, gainLabel, 510);
-        placeKnob(qSlider, qLabel, 565);
+        placeKnob(frequencySlider, frequencyLabel, 144);
+        placeKnob(gainSlider, gainLabel, 196);
+        placeKnob(qSlider, qLabel, 240);
 
         if (slopeIsRelevant(band.shape))
-            placeKnob(slopeSlider, slopeLabel, 620);
+            placeKnob(slopeSlider, slopeLabel, 292);
     }
-
-    saturationLabel.setBounds(scaledX(564), 76, scaledWidth(64), 10);
-    auto saturationPillX = scaledX(572);
-    const std::array<int, 3> saturationWidths { 32, 32, 32 };
-
-    for (int model = 0; model < static_cast<int>(saturationModelButtons.size()); ++model)
-    {
-        saturationModelButtons[static_cast<std::size_t>(model)].setBounds(
-            saturationPillX, 89, scaledWidth(saturationWidths[static_cast<std::size_t>(model)]), 16);
-        saturationPillX += scaledWidth(saturationWidths[static_cast<std::size_t>(model)]) + 4;
-    }
-
-    placeKnob(driveSlider, driveLabel, 712);
 
     if (band.isRegion)
     {
-        routingLabel.setBounds(scaledX(764), 55, scaledWidth(42), 10);
-        routingSelector.setBounds(scaledX(764), 50, scaledWidth(76), 22);
-
-        if (fullVisible && getWidth() > 1240)
-        {
-            detectorLabel.setBounds(scaledX(930), 51, scaledWidth(54), 10);
-            detectorSelector.setBounds(scaledX(930), 62, scaledWidth(64), 20);
-            lookaheadLabel.setBounds(scaledX(1002), 51, scaledWidth(72), 10);
-            lookaheadSelector.setBounds(scaledX(1002), 62, scaledWidth(70), 20);
-            autoReleaseButton.setBounds(scaledX(1084), 49, scaledWidth(52), 20);
-        }
+        staticLabel.setBounds(sx(438), 56, sx(56), 12);
+        placeKnob(gainSlider, gainLabel, 498);
+    }
+    else
+    {
+        shapeLabel.setBounds(sx(438), 56, sx(56), 12);
+        shapeSelector.setBounds(sx(470), 51, sx(84), 20);
     }
 
-    placeKnob(outputSlider, outputLabel, 898);
-    placeKnob(mixSlider, mixLabel, 1030);
-    oversamplingButton.setBounds(scaledX(1076), 89, scaledWidth(40), 16);
-    limiterButton.setBounds(scaledX(1122), 89, scaledWidth(36), 16);
+    saturationLabel.setBounds(sx(540), 56, sx(64), 12);
+    saturationModelButtons[0].setBounds(sx(594), 52, sx(34), 18);
+    saturationModelButtons[1].setBounds(sx(631), 52, sx(34), 18);
+    saturationModelButtons[2].setBounds(sx(668), 52, sx(37), 18);
+
+    placeKnob(driveSlider, driveLabel, 730);
+
+    if (band.isRegion)
+    {
+        routeLabel.setBounds(sx(768), 56, sx(40), 12);
+        routeButtons[0].setBounds(sx(803), 52, sx(31), 18);
+        routeButtons[1].setBounds(sx(837), 52, sx(25), 18);
+        routeButtons[2].setBounds(sx(865), 52, sx(36), 18);
+    }
+
+    placeKnob(outputSlider, outputLabel, 920);
 }
 
 int ControlStripComponent::countSelectedBands() const
@@ -540,39 +554,35 @@ void ControlStripComponent::refresh()
 
     updatingControls = true;
 
-    const std::array<juce::Component*, 44> controls {
+    const std::array<juce::Component*, 38> controls {
         &shapeSelector, &shapeLabel,
         &frequencySlider, &frequencyLabel,
         &gainSlider, &gainLabel,
         &qSlider, &qLabel,
         &slopeSlider, &slopeLabel,
-        &dynamicsModeButtons[0], &dynamicsModeButtons[1], &dynamicsModeButtons[2], &dynamicsModeLabel,
         &thresholdSlider, &thresholdLabel,
         &ratioSlider, &ratioLabel,
         &attackSlider, &attackLabel,
         &releaseSlider, &releaseLabel,
         &kneeSlider, &kneeLabel,
         &rangeSlider, &rangeLabel,
-        &grLabel, &grValueLabel,
+        &grValueLabel,
+        &staticLabel,
         &saturationLabel, &saturationModelButtons[0], &saturationModelButtons[1],
-        &saturationModelButtons[2], &driveSlider, &driveLabel, &mixSlider, &mixLabel,
-        &outputSlider, &outputLabel, &oversamplingButton, &limiterButton,
-        &routingSelector, &detectorSelector, &lookaheadSelector,
-        &autoReleaseButton
+        &saturationModelButtons[2], &driveSlider, &driveLabel,
+        &routeLabel, &routeButtons[0], &routeButtons[1], &routeButtons[2],
+        &outputSlider, &outputLabel
     };
 
     if (! hasSelection)
     {
         identityLabel.setText("NO BAND SELECTED", juce::dontSendNotification);
         identityDetailLabel.setText("", juce::dontSendNotification);
+        modeDetailText = {};
         shapeSelector.setSelectedItemIndex(-1, juce::dontSendNotification);
-        setDynamicsModeVisual(-1);
 
         for (auto* component : controls)
             setControlVisible(*component, false);
-
-        for (auto* label : { &routingLabel, &detectorLabel, &lookaheadLabel })
-            setControlVisible(*label, false);
 
         if (layoutSignature != 0)
         {
@@ -587,15 +597,16 @@ void ControlStripComponent::refresh()
 
     const auto band = bandProvider.getVisualBandState(primary);
     const auto typeName = band.isRegion ? "REGION" : shapeName(band.shape).toUpperCase();
+    modeDetailText = band.isRegion ? modeDetailName(band.dynamicsMode) : juce::String();
+
     if (selectedCount == 1)
     {
-        identityLabel.setText("BAND " + juce::String(primary + 1) + " / " + typeName,
+        identityLabel.setText("BAND " + juce::String(primary + 1) + " " + utf8("\xC2\xB7") + " " + typeName,
                               juce::dontSendNotification);
         identityDetailLabel.setText(band.isRegion
                                         ? frequencyText(band.lowFrequencyHz) + " - "
                                               + frequencyText(band.highFrequencyHz)
-                                              + (band.dynamicsMode == 2 ? " / FULL DYN"
-                                                 : band.dynamicsMode == 1 ? " / DYNEQ" : " / STATIC")
+                                              + " " + utf8("\xC2\xB7") + " " + modeDetailText
                                         : frequencyText(band.frequencyHz) + " / "
                                               + juce::String(band.gainDb, 1) + " dB",
                                     juce::dontSendNotification);
@@ -605,6 +616,7 @@ void ControlStripComponent::refresh()
         identityLabel.setText(juce::String(selectedCount) + " BANDS SELECTED",
                               juce::dontSendNotification);
         identityDetailLabel.setText("RELATIVE / EXACT", juce::dontSendNotification);
+        modeDetailText = {};
     }
     shapeSelector.setSelectedItemIndex(static_cast<int>(band.shape), juce::dontSendNotification);
 
@@ -651,8 +663,6 @@ void ControlStripComponent::refresh()
     if (! slopeSlider.isMouseButtonDown())
         slopeSlider.setValue(band.slopeDbPerOctave, juce::dontSendNotification);
 
-    setDynamicsModeVisual(band.dynamicsMode);
-
     if (! thresholdSlider.isMouseButtonDown())
         thresholdSlider.setValue(band.thresholdDb, juce::dontSendNotification);
     if (! ratioSlider.isMouseButtonDown())
@@ -676,61 +686,49 @@ void ControlStripComponent::refresh()
     if (! rangeSlider.isMouseButtonDown())
         rangeSlider.setValue(dynEqVisible ? band.dynamicRangeDb : band.rangeDb, juce::dontSendNotification);
 
-    routingSelector.setSelectedItemIndex(band.routing, juce::dontSendNotification);
-    detectorSelector.setSelectedItemIndex(band.detector, juce::dontSendNotification);
-    lookaheadSelector.setSelectedItemIndex(band.lookahead, juce::dontSendNotification);
-
-    autoReleaseButton.setToggleState(band.autoRelease, juce::dontSendNotification);
-    grValueLabel.setText(juce::String(band.gainReductionDb, 1) + " dB",
+    grValueLabel.setText(decibelText(band.gainReductionDb) + "\nGR",
                          juce::dontSendNotification);
 
-    const auto saturationEnabled = band.saturationEnabled;
-    for (int model = 0; model < static_cast<int>(saturationModelButtons.size()); ++model)
-        saturationModelButtons[static_cast<std::size_t>(model)].setToggleState(
-            saturationEnabled && band.saturationModel == model, juce::dontSendNotification);
-    saturationModelButtons[static_cast<std::size_t>(juce::jlimit(0, 2, band.saturationModel))]
-        .setColour(juce::TextButton::buttonOnColourId,
-                   saturationEnabled ? juce::Colour(0xff1d4a44) : juce::Colour(0xff1a212c));
+    for (int buttonIndex = 0; buttonIndex < static_cast<int>(saturationModelButtons.size()); ++buttonIndex)
+    {
+        const auto model = saturationModelForButton[static_cast<std::size_t>(buttonIndex)];
+        saturationModelButtons[static_cast<std::size_t>(buttonIndex)].setToggleState(
+            band.saturationEnabled && band.saturationModel == model, juce::dontSendNotification);
+        saturationModelButtons[static_cast<std::size_t>(buttonIndex)].setColour(
+            juce::TextButton::buttonOnColourId,
+            band.saturationEnabled && band.saturationModel == model
+                ? juce::Colour(0xff1d4a44) : juce::Colour(0xff1f2733));
+    }
+
+    for (int buttonIndex = 0; buttonIndex < static_cast<int>(routeButtons.size()); ++buttonIndex)
+        routeButtons[static_cast<std::size_t>(buttonIndex)].setToggleState(
+            band.routing == routingForButton[static_cast<std::size_t>(buttonIndex)],
+            juce::dontSendNotification);
 
     if (! driveSlider.isMouseButtonDown())
         driveSlider.setValue(band.saturationDriveDb, juce::dontSendNotification);
-    if (! mixSlider.isMouseButtonDown())
-        mixSlider.setValue(band.saturationMixPercent, juce::dontSendNotification);
     if (! outputSlider.isMouseButtonDown())
         outputSlider.setValue(band.outputGainDb, juce::dontSendNotification);
-
-    static constexpr std::array<const char*, 3> oversamplingNames { "2x", "4x", "8x" };
-    const auto oversamplingIndex = juce::jlimit(0, 2,
-        band.saturationOversamplingFactor >= 8 ? 2 : band.saturationOversamplingFactor >= 4 ? 1 : 0);
-    oversamplingButton.setButtonText(oversamplingNames[static_cast<std::size_t>(oversamplingIndex)]);
-    oversamplingButton.setToggleState(saturationEnabled, juce::dontSendNotification);
-    limiterButton.setToggleState(band.limiter, juce::dontSendNotification);
 
     const auto dynamicsVisible = band.isRegion && band.dynamicsMode != 0;
     const auto fullVisible = band.isRegion && band.dynamicsMode == 2;
 
+    const auto regionStatic = band.isRegion && band.dynamicsMode == 0;
     setControlVisible(shapeSelector, ! band.isRegion);
     setControlVisible(shapeLabel, ! band.isRegion);
-    const auto conceptFullRegion = band.isRegion && band.dynamicsMode == 2;
-    setControlVisible(frequencySlider, ! conceptFullRegion);
-    setControlVisible(frequencyLabel, ! conceptFullRegion);
-    setControlVisible(gainSlider, ! band.isRegion || gainIsRelevant(band.shape));
-    setControlVisible(gainLabel, ! band.isRegion || gainIsRelevant(band.shape));
-    setControlVisible(qSlider, ! conceptFullRegion);
-    setControlVisible(qLabel, ! conceptFullRegion);
-    setControlVisible(slopeSlider, ! conceptFullRegion && (band.isRegion || slopeIsRelevant(band.shape)));
-    setControlVisible(slopeLabel, ! conceptFullRegion && (band.isRegion || slopeIsRelevant(band.shape)));
-
-    for (auto& button : dynamicsModeButtons)
-        setControlVisible(button, band.isRegion);
-    setControlVisible(dynamicsModeLabel, band.isRegion);
+    setControlVisible(frequencySlider, ! band.isRegion || regionStatic);
+    setControlVisible(frequencyLabel, ! band.isRegion || regionStatic);
+    setControlVisible(gainSlider, ! band.isRegion || regionStatic || gainIsRelevant(band.shape));
+    setControlVisible(gainLabel, ! band.isRegion || regionStatic || gainIsRelevant(band.shape));
+    setControlVisible(qSlider, ! band.isRegion || regionStatic);
+    setControlVisible(qLabel, ! band.isRegion || regionStatic);
+    setControlVisible(slopeSlider, band.isRegion ? regionStatic : slopeIsRelevant(band.shape));
+    setControlVisible(slopeLabel, band.isRegion ? regionStatic : slopeIsRelevant(band.shape));
 
     setControlVisible(thresholdSlider, dynamicsVisible);
     setControlVisible(thresholdLabel, dynamicsVisible);
     setControlVisible(rangeSlider, dynamicsVisible && ! fullVisible);
     setControlVisible(rangeLabel, dynamicsVisible && ! fullVisible);
-    setControlVisible(grLabel, dynamicsVisible);
-    setControlVisible(grValueLabel, dynamicsVisible);
     setControlVisible(ratioSlider, fullVisible);
     setControlVisible(ratioLabel, fullVisible);
     setControlVisible(attackSlider, fullVisible);
@@ -739,24 +737,18 @@ void ControlStripComponent::refresh()
     setControlVisible(releaseLabel, fullVisible);
     setControlVisible(kneeSlider, fullVisible);
     setControlVisible(kneeLabel, fullVisible);
-    setControlVisible(routingSelector, band.isRegion);
-    setControlVisible(routingLabel, band.isRegion);
+    setControlVisible(grValueLabel, dynamicsVisible);
+    setControlVisible(staticLabel, band.isRegion);
     setControlVisible(saturationLabel, true);
     setControlVisible(driveSlider, true);
     setControlVisible(driveLabel, true);
-    setControlVisible(mixSlider, true);
-    setControlVisible(mixLabel, true);
-    setControlVisible(outputSlider, true);
-    setControlVisible(outputLabel, true);
-    setControlVisible(oversamplingButton, true);
-    setControlVisible(limiterButton, true);
     for (auto& button : saturationModelButtons)
         setControlVisible(button, true);
-    setControlVisible(detectorSelector, false);
-    setControlVisible(detectorLabel, false);
-    setControlVisible(lookaheadSelector, false);
-    setControlVisible(lookaheadLabel, false);
-    setControlVisible(autoReleaseButton, false);
+    setControlVisible(routeLabel, band.isRegion);
+    for (auto& button : routeButtons)
+        setControlVisible(button, band.isRegion);
+    setControlVisible(outputSlider, true);
+    setControlVisible(outputLabel, true);
 
     const auto signature = 1
                            | (band.isRegion ? 2 : 0)
@@ -943,17 +935,11 @@ void ControlStripComponent::applySaturationModel(int model)
     applyDynamicsControl("SaturationModel", static_cast<double>(model));
 }
 
-void ControlStripComponent::cycleOversamplingFactor()
+void ControlStripComponent::applyRoute(int routing)
 {
-    const auto primary = interactionController.getSelectedBand();
-    const auto current = primary >= 0 ? bandProvider.getVisualBandState(primary).saturationOversamplingFactor : 2;
-    const auto next = current >= 8 ? 0 : current >= 4 ? 1 : 2;
-    applyDynamicsControl("SaturationOversampling", static_cast<double>(next));
-}
+    if (updatingControls)
+        return;
 
-void ControlStripComponent::applyLimiter(bool enabled)
-{
-    if (! updatingControls)
-        applyDynamicsControl("Limiter", enabled ? 1.0 : 0.0);
+    applyDynamicsControl("Routing", static_cast<double>(routing));
 }
 }

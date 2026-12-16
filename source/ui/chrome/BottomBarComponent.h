@@ -16,40 +16,38 @@ public:
     void resized() override;
     void refresh();
 
-    juce::ComboBox& modeControl() noexcept { return modeSelector; }
-    juce::ComboBox& domainControl() noexcept { return domainSelector; }
+    juce::TextButton& minPhaseControl() noexcept { return minPhaseButton; }
+    juce::TextButton& linearPhaseControl() noexcept { return linearPhaseButton; }
+    juce::TextButton& stereoDomainControl() noexcept { return stereoDomainButton; }
+    juce::TextButton& midSideDomainControl() noexcept { return midSideDomainButton; }
     juce::Slider& inputGainControl() noexcept { return inputGainSlider; }
     juce::Slider& outputGainControl() noexcept { return outputGainSlider; }
     juce::Slider& dryWetControl() noexcept { return wetSlider; }
-    juce::TextButton& analyserControl() noexcept { return analyserButton; }
-    juce::TextButton& bypassControl() noexcept { return bypassButton; }
-    juce::TextButton& gainMatchControl() noexcept { return gainMatchButton; }
     juce::Label& latencyControl() noexcept { return latencyLabel; }
-    juce::Label& cpuControl() noexcept { return cpuLabel; }
-    juce::Label& oversamplingControl() noexcept { return oversamplingLabel; }
+    juce::Label& cpuControl() noexcept { return latencyLabel; }
 
     static constexpr int preferredHeight = 40;
 
 private:
     void timerCallback() override;
     void updatePlaybackControls();
-    void setupSlider(juce::Slider& slider, double minimum, double maximum,
-                     const juce::String& suffix, const juce::String& tooltip);
-    void setupButton(juce::TextButton& button, const juce::String& tooltip);
+    void setupPillSlider(juce::Slider& slider, double minimum, double maximum,
+                         const juce::String& suffix, const juce::String& tooltip);
+    void setupButton(juce::TextButton& button, const juce::String& text,
+                     const juce::String& tooltip);
 
     WorkflowController& controller;
 
-    juce::ComboBox modeSelector;
-    juce::ComboBox domainSelector;
-    juce::Label oversamplingLabel;
-    juce::TextButton bypassButton { "BYP" };
-    juce::TextButton gainMatchButton { "GM" };
-    juce::TextButton analyserButton { "POST" };
+    juce::TextButton minPhaseButton { "Min Phase" };
+    juce::TextButton linearPhaseButton { "Linear Phase" };
+    juce::TextButton stereoDomainButton { "L/R" };
+    juce::TextButton midSideDomainButton { "M/S" };
+    juce::Label inputLabel;
+    juce::Label outputLabel;
     juce::Slider inputGainSlider;
     juce::Slider outputGainSlider;
     juce::Slider wetSlider;
     juce::Label latencyLabel;
-    juce::Label cpuLabel;
     juce::Rectangle<int> dividerBounds;
     bool updatingControls = false;
 

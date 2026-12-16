@@ -2351,9 +2351,9 @@ bool testControlStrip()
         return false;
     }
 
-    if (strip.dynamicsModeButton(0).isVisible())
+    if (strip.thresholdControl().isVisible() || strip.rangeControl().isVisible())
     {
-        std::fprintf(stderr, "control-strip: point band exposed region-only dynamics mode pills\n");
+        std::fprintf(stderr, "control-strip: point band exposed region-only dynamics controls\n");
         return false;
     }
 
@@ -2361,9 +2361,10 @@ bool testControlStrip()
     controller->selectBand(region);
     strip.refresh();
 
-    if (! strip.dynamicsModeButton(0).isVisible() || strip.visibleDynamicsMode() != 2)
+    if (provider->getVisualBandState(region).dynamicsMode != 2
+        || ! strip.thresholdControl().isVisible())
     {
-        std::fprintf(stderr, "control-strip: region mode pills not visible or not synchronised\n");
+        std::fprintf(stderr, "control-strip: region dynamics controls not visible or not synchronised\n");
         return false;
     }
 
@@ -2386,9 +2387,10 @@ bool testControlStrip()
     strip.selectDynamicsMode(2);
     strip.refresh();
 
-    if (! strip.thresholdControl().isVisible() || strip.visibleDynamicsMode() != 2)
+    if (! strip.thresholdControl().isVisible()
+        || provider->getVisualBandState(region).dynamicsMode != 2)
     {
-        std::fprintf(stderr, "control-strip: full mode pill did not expand dynamics controls\n");
+        std::fprintf(stderr, "control-strip: full mode selection did not expand dynamics controls\n");
         return false;
     }
 
@@ -3942,18 +3944,30 @@ bool testWorkflowUi()
     bottom.refresh();
 
     if (std::abs(bottom.outputGainControl().getValue() + 3.0) > 0.02
-        || bottom.domainControl().getSelectedItemIndex() != 1
-        || bottom.analyserControl().getButtonText() != "PRE")
+        || ! bottom.midSideDomainControl().getToggleState()
+        || ! bottom.stereoDomainControl().isEnabled())
     {
         std::fprintf(stderr, "workflow-ui: processor state did not reach bottom bar\n");
         return false;
     }
 
-    bottom.analyserControl().onClick();
+    workflow->setProcessingMode(1);
+    bottom.refresh();
+
+    if (! bottom.linearPhaseControl().getToggleState()
+        || bottom.minPhaseControl().getToggleState())
+    {
+        std::fprintf(stderr, "workflow-ui: phase pills did not reflect processing mode\n");
+        return false;
+    }
+
+    workflow->setProcessingMode(0);
+
+    header.applyOptionsMenuAction(3);
 
     if (! workflow->isAnalyserPostEnabled())
     {
-        std::fprintf(stderr, "workflow-ui: analyser button did not toggle processor\n");
+        std::fprintf(stderr, "workflow-ui: options menu action did not toggle analyser post\n");
         return false;
     }
 
@@ -3977,11 +3991,9 @@ bool testWorkflowUi()
     bottom.refresh();
 
     if (! bottom.latencyControl().getText().contains("smp")
-        || ! bottom.cpuControl().getText().contains("CPU")
-        || bottom.oversamplingControl().getText() != "OS 1x"
-        || bottom.modeControl().isItemEnabled(2))
+        || ! bottom.cpuControl().getText().contains("CPU"))
     {
-        std::fprintf(stderr, "workflow-ui: readouts or unavailable mode state incorrect\n");
+        std::fprintf(stderr, "workflow-ui: readouts incorrect\n");
         processor->releaseResources();
         return false;
     }

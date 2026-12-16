@@ -56,9 +56,9 @@ void configureDemonstrationState(juce::AudioProcessor& processor)
     };
 
     const RegionSpec regions[] {
-        { 0, 20.0f, 130.0f, 1.2f, -30.0f, 0 },
-        { 1, 130.0f, 1800.0f, 0.8f, -26.0f, 1 },
-        { 4, 5500.0f, 20000.0f, 1.0f, -28.0f, 0 }
+        { 0, 20.0f, 130.0f, 1.2f, -13.0f, 0 },
+        { 1, 130.0f, 1800.0f, 0.8f, -19.0f, 1 },
+        { 4, 5500.0f, 20000.0f, 1.0f, -25.0f, 0 }
     };
 
     for (int index = 0; index < 32; ++index)
@@ -78,13 +78,14 @@ void configureDemonstrationState(juce::AudioProcessor& processor)
         setParameter(processor, prefix + "Attack", 15.0f);
         setParameter(processor, prefix + "Release", 160.0f);
         setParameter(processor, prefix + "Knee", 9.0f);
+        setParameter(processor, prefix + "AutoRelease", 1.0f);
         setChoice(processor, prefix + "Routing", region.routing);
 
         if (region.index == 1)
         {
             setParameter(processor, prefix + "SaturationEnabled", 1.0f);
             setChoice(processor, prefix + "SaturationModel", 1);
-            setParameter(processor, prefix + "SaturationDrive", 14.0f);
+            setParameter(processor, prefix + "SaturationDrive", 5.28f);
             setParameter(processor, prefix + "SaturationMix", 100.0f);
         }
     }
@@ -96,9 +97,11 @@ void configureDemonstrationState(juce::AudioProcessor& processor)
         float gain;
         float q;
         float dynamicRange;
+        int dynamicsMode;
+        float threshold;
     } points[] {
-        { 2, 3400.0f, -2.6f, 3.0f, 0.0f },
-        { 3, 7200.0f, -1.5f, 1.8f, -4.0f }
+        { 2, 3400.0f, -2.6f, 3.0f, 0.0f, 0, -24.0f },
+        { 3, 7200.0f, -1.5f, 1.8f, -4.0f, 1, -30.0f }
     };
 
     for (const auto& point : points)
@@ -110,6 +113,8 @@ void configureDemonstrationState(juce::AudioProcessor& processor)
         setParameter(processor, prefix + "Gain", point.gain);
         setParameter(processor, prefix + "Q", point.q);
         setParameter(processor, prefix + "DynamicRange", point.dynamicRange);
+        setChoice(processor, prefix + "DynamicsMode", point.dynamicsMode);
+        setParameter(processor, prefix + "Threshold", point.threshold);
     }
 
     setParameter(processor, "inputGain", 0.0f);
@@ -129,18 +134,27 @@ void renderAudioIntoAnalyser(juce::AudioProcessor& processor)
         for (int sample = 0; sample < blockSize; ++sample)
         {
             const auto time = static_cast<double>(block * blockSize + sample) / sampleRate;
-            const auto low = std::sin(2.0 * juce::MathConstants<double>::pi * 55.0 * time) * 0.34;
-            const auto mid = std::sin(2.0 * juce::MathConstants<double>::pi * 440.0 * time) * 0.20;
-            const auto high = std::sin(2.0 * juce::MathConstants<double>::pi * 7200.0 * time) * 0.07;
+            constexpr auto twoPi = 2.0 * juce::MathConstants<double>::pi;
+            const auto low = std::sin(twoPi * 55.0 * time) * 0.55;
+            const auto lowHarmonic = std::sin(twoPi * 165.0 * time) * 0.16;
+            const auto mid = std::sin(twoPi * 440.0 * time) * 0.32;
+            const auto midHarmonic = std::sin(twoPi * 880.0 * time) * 0.10;
+            const auto high = std::sin(twoPi * 7200.0 * time) * 0.11;
+            const auto highHarmonic = std::sin(twoPi * 14400.0 * time) * 0.03;
             const auto noise = (std::sin(static_cast<double>(sample * 37 + block * 113) * 12.9898) * 43758.5453);
             const auto noiseFraction = noise - std::floor(noise);
-            const auto value = static_cast<float>(low + mid + high + (noiseFraction - 0.5) * 0.035);
+            const auto value = static_cast<float>((low + lowHarmonic + mid + midHarmonic + high + highHarmonic) * 0.45
+                                                  + (noiseFraction - 0.5) * 0.025);
 
             for (int channel = 0; channel < channels; ++channel)
                 buffer.setSample(channel, sample, value);
         }
 
         processor.processBlock(buffer, midi);
+
+        if (auto* provider = dynamic_cast<strata::SpectrumAnalyserProvider*>(&processor))
+            if (block % 3 == 2)
+                provider->getSpectrumAnalyser().processFifo();
     }
 
     if (auto* provider = dynamic_cast<strata::SpectrumAnalyserProvider*>(&processor))

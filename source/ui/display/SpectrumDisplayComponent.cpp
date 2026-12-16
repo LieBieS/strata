@@ -1,4 +1,5 @@
 #include "SpectrumDisplayComponent.h"
+#include "BandContextMenu.h"
 
 #include <array>
 #include <functional>
@@ -688,49 +689,8 @@ void SpectrumDisplayComponent::showBandMenu(int index, juce::Point<float> positi
     if (interactionController == nullptr)
         return;
 
-    static constexpr std::array<const char*, 8> shapeNames {
-        "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Tilt", "Band Pass"
-    };
-    static constexpr std::array<const char*, 3> modeNames { "Off", "DynEQ", "Full Dynamics" };
-    static constexpr std::array<const char*, 5> routingNames { "Stereo", "Mid", "Side", "Left", "Right" };
-
-    const auto band = bandProvider.getVisualBandState(index);
-    juce::PopupMenu shapeMenu;
-
-    for (std::size_t shapeIndex = 0; shapeIndex < shapeNames.size(); ++shapeIndex)
-        shapeMenu.addItem(static_cast<int>(shapeIndex) + 1,
-                          shapeNames[shapeIndex],
-                          ! band.isRegion,
-                          static_cast<int>(band.shape) == static_cast<int>(shapeIndex));
-
-    juce::PopupMenu modeMenu;
-
-    for (int mode = 0; mode < static_cast<int>(modeNames.size()); ++mode)
-        modeMenu.addItem(20 + mode, modeNames[static_cast<std::size_t>(mode)], band.isRegion, band.dynamicsMode == mode);
-
-    juce::PopupMenu routingMenu;
-
-    for (int routing = 0; routing < static_cast<int>(routingNames.size()); ++routing)
-        routingMenu.addItem(30 + routing, routingNames[static_cast<std::size_t>(routing)], band.isRegion, band.routing == routing);
-
-    juce::PopupMenu menu;
-    menu.addSubMenu("Shape", shapeMenu, ! band.isRegion);
-    menu.addSubMenu("Dynamics Mode", modeMenu, band.isRegion);
-    menu.addSubMenu("Routing", routingMenu, band.isRegion);
-    menu.addSeparator();
-    menu.addItem(100, band.isRegion ? "Convert to Point EQ" : "Convert to Region");
-    menu.addSeparator();
-    menu.addItem(200, "Delete Band");
-
     const auto screenPoint = getScreenPosition() + position.roundToInt();
-    juce::Component::SafePointer<SpectrumDisplayComponent> safeThis(this);
-    menu.showMenuAsync(juce::PopupMenu::Options()
-                           .withTargetScreenArea(juce::Rectangle<int>(screenPoint.x, screenPoint.y, 1, 1)),
-                       [safeThis, index](int result)
-                       {
-                           if (safeThis != nullptr)
-                               safeThis->applyBandMenuAction(index, result);
-                       });
+    showBandContextMenu(bandProvider, interactionController, index, screenPoint);
 }
 
 
@@ -748,54 +708,10 @@ void SpectrumDisplayComponent::cancelFrequencyEditor()
 
 bool SpectrumDisplayComponent::applyBandMenuAction(int index, int result)
 {
-    if (interactionController == nullptr || result == 0)
+    if (interactionController == nullptr)
         return false;
 
-    if (result == 200)
-    {
-        interactionController->deleteBand(index);
-        interactionController->selectBand(-1);
-        return true;
-    }
-
-    if (result == 100)
-    {
-        const auto band = bandProvider.getVisualBandState(index);
-
-        if (band.isRegion)
-        {
-            interactionController->setBandFrequency(index, std::sqrt(band.lowFrequencyHz * band.highFrequencyHz));
-            interactionController->setBandType(index, false);
-        }
-        else
-        {
-            interactionController->setBandRegionFrequencies(index, band.frequencyHz / 1.5f, band.frequencyHz * 1.5f);
-            interactionController->setBandType(index, true);
-        }
-
-        interactionController->selectBand(index);
-        return true;
-    }
-
-    if (result >= 1 && result <= 8)
-    {
-        interactionController->setBandShape(index, static_cast<TPTShape>(result - 1));
-        return true;
-    }
-
-    if (result >= 20 && result <= 22)
-    {
-        interactionController->setBandDynamicsControl(index, "DynamicsMode", static_cast<float>(result - 20));
-        return true;
-    }
-
-    if (result >= 30 && result <= 34)
-    {
-        interactionController->setBandDynamicsControl(index, "Routing", static_cast<float>(result - 30));
-        return true;
-    }
-
-    return false;
+    return applyBandContextMenuResult(bandProvider, interactionController, index, result);
 }
 
 void SpectrumDisplayComponent::showFrequencyEditor(int part)
@@ -939,50 +855,81 @@ void SpectrumDisplayComponent::drawSpectrum(juce::Graphics& graphics, juce::Rect
     if (analyser.getFrameCount() == 0)
         return;
 
-    juce::Path spectrumLine;
-    auto started = false;
+    constexpr int columns = 240;
+    std::array<float, columns> levels {};
+    const auto numBins = analyser.getNumBins();
 
-    for (int bin = 0; bin < analyser.getNumBins(); ++bin)
+    if (numBins <= 0)
+        return;
+
+    const auto binSpacing = std::max(1.0, analyser.getBinFrequency(1) - analyser.getBinFrequency(0));
+
+    for (int column = 0; column < columns; ++column)
     {
-        const auto frequencyHz = static_cast<float>(analyser.getBinFrequency(bin));
-
-        if (frequencyHz < minimumFrequencyHz || frequencyHz > maximumFrequencyHz)
-            continue;
-
+        const auto proportion = static_cast<float>(column) / static_cast<float>(columns - 1);
+        const auto x = bounds.getX() + proportion * bounds.getWidth();
+        const auto frequencyHz = xToFrequency(x, bounds);
+        const auto bin = juce::jlimit(0, numBins - 1,
+                                      static_cast<int>(std::lround(frequencyHz / binSpacing)));
         const auto magnitude = analyser.getMagnitude(bin);
         const auto decibels = juce::Decibels::gainToDecibels(magnitude, -100.0f);
-        const auto normalised = std::clamp((decibels + 90.0f) / 90.0f, 0.0f, 1.0f);
-        const auto x = frequencyToX(frequencyHz, bounds);
-        const auto y = bounds.getBottom() - normalised * bounds.getHeight();
-
-        if (! started)
-        {
-            spectrumLine.startNewSubPath(x, y);
-            started = true;
-        }
-        else
-        {
-            spectrumLine.lineTo(x, y);
-        }
+        levels[static_cast<std::size_t>(column)] = std::clamp((decibels + 90.0f) / 90.0f, 0.0f, 1.0f);
     }
 
-    if (! started)
-        return;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        std::array<float, columns> smoothed {};
+
+        for (int column = 0; column < columns; ++column)
+        {
+            auto sum = 0.0f;
+            auto count = 0.0f;
+
+            for (int offset = -2; offset <= 2; ++offset)
+            {
+                const auto neighbour = column + offset;
+
+                if (neighbour < 0 || neighbour >= columns)
+                    continue;
+
+                sum += levels[static_cast<std::size_t>(neighbour)];
+                count += 1.0f;
+            }
+
+            smoothed[static_cast<std::size_t>(column)] = sum / count;
+        }
+
+        levels = smoothed;
+    }
+
+    juce::Path spectrumLine;
+
+    for (int column = 0; column < columns; ++column)
+    {
+        const auto proportion = static_cast<float>(column) / static_cast<float>(columns - 1);
+        const auto x = bounds.getX() + proportion * bounds.getWidth();
+        const auto y = bounds.getBottom() - levels[static_cast<std::size_t>(column)] * bounds.getHeight();
+
+        if (column == 0)
+            spectrumLine.startNewSubPath(x, y);
+        else
+            spectrumLine.lineTo(x, y);
+    }
 
     auto spectrumFill = spectrumLine;
     spectrumFill.lineTo(bounds.getRight(), bounds.getBottom());
     spectrumFill.lineTo(bounds.getX(), bounds.getBottom());
     spectrumFill.closeSubPath();
 
-    juce::ColourGradient spectrumGradient(juce::Colour(0x3850a0b4),
+    juce::ColourGradient spectrumGradient(juce::Colour(0x4a4fc9e8),
                                           bounds.getX(), bounds.getY(),
-                                          juce::Colour(0x0550a0b4),
+                                          juce::Colour(0x064fc9e8),
                                           bounds.getX(), bounds.getBottom(),
                                           false);
     graphics.setGradientFill(spectrumGradient);
     graphics.fillPath(spectrumFill);
-    graphics.setColour(juce::Colour(0xff5fc8e8).withAlpha(0.52f));
-    graphics.strokePath(spectrumLine, juce::PathStrokeType(1.35f));
+    graphics.setColour(juce::Colour(0xff4fc9e8).withAlpha(0.85f));
+    graphics.strokePath(spectrumLine, juce::PathStrokeType(1.4f));
 }
 
 std::span<const BandVisualState> SpectrumDisplayComponent::collectBandStates(BandStates& states) const
@@ -1406,10 +1353,10 @@ void SpectrumDisplayComponent::drawLegend(juce::Graphics& graphics) const
     auto lineY = 8.0f;
 
     if (! regionNumbers.isEmpty())
-        drawLine(regionNumbers, "REGION BANDS · STRATA", lineY);
+        drawLine(regionNumbers, juce::String(juce::CharPointer_UTF8("REGION BANDS \xC2\xB7 STRATA")), lineY);
 
     if (! pointNumbers.isEmpty())
-        drawLine(pointNumbers, "POINT EQ BANDS · LINES", lineY + 13.0f);
+        drawLine(pointNumbers, juce::String(juce::CharPointer_UTF8("POINT EQ BANDS \xC2\xB7 LINES")), lineY + 13.0f);
 }
 
 void SpectrumDisplayComponent::drawRubberBand(juce::Graphics& graphics) const

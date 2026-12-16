@@ -54,7 +54,7 @@ void StrataAudioProcessorEditor::timerCallback()
 void StrataAudioProcessorEditor::resized()
 {
     headerBar.setBounds(0, 25, getWidth(), 42);
-    spectrumDisplay.setBounds(0, 68, getWidth(), 475);
-    controlStrip.setBounds(0, 544, getWidth(), 120);
+    spectrumDisplay.setBounds(0, 67, getWidth(), 478);
+    controlStrip.setBounds(0, 545, getWidth(), 120);
     bottomBar.setBounds(0, 665, getWidth(), 40);
 }

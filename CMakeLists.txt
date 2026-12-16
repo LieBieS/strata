@@ -45,6 +45,7 @@ target_sources(Strata
         source/engine/PresetManager.cpp
         source/ui/StrataLookAndFeel.cpp
         source/ui/display/SpectrumDisplayComponent.cpp
+        source/ui/display/BandContextMenu.cpp
         source/ui/panels/ControlStripComponent.cpp
         source/ui/chrome/HeaderBarComponent.cpp
         source/ui/chrome/BottomBarComponent.cpp

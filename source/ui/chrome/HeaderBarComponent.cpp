@@ -13,6 +13,15 @@ HeaderBarComponent::HeaderBarComponent(WorkflowController& controllerToUse)
                           &undoButton, &redoButton, &presetsButton, &optionsButton })
         setupButton(*button);
 
+    // The bundled font has no arrow/gear glyphs, so these buttons draw vector
+    // icons via StrataLookAndFeel::drawButtonText instead of text.
+    undoButton.setName("strata.icon.undo");
+    undoButton.setButtonText(juce::String());
+    redoButton.setName("strata.icon.redo");
+    redoButton.setButtonText(juce::String());
+    optionsButton.setName("strata.icon.gear");
+    optionsButton.setButtonText(juce::String());
+
     compareAButton.setClickingTogglesState(true);
     compareAButton.setRadioGroupId(7201);
     compareBButton.setClickingTogglesState(true);
@@ -174,7 +183,7 @@ void HeaderBarComponent::showPresetMenu(juce::Component* target)
     }
 
     juce::PopupMenu menu;
-    menu.addItem(900, "Save current as user preset…");
+    menu.addItem(900, juce::String(juce::CharPointer_UTF8("Save current as user preset\xE2\x80\xA6")));
     menu.addSeparator();
     factoryMenu.addSeparator();
     userMenu.addSeparator();
@@ -247,25 +256,41 @@ void HeaderBarComponent::showOptionsMenu()
     menu.addItem(3, "Analyser post", true, controller.isAnalyserPostEnabled());
     menu.addSeparator();
     menu.addItem(4, controller.getProcessingModeStatus(), false);
+
+    juce::PopupMenu resolutionMenu;
+    static constexpr std::array<const char*, 3> resolutionNames { "1025 taps", "2049 taps", "4097 taps" };
+    const auto resolution = juce::jlimit(0, 2, controller.getLinearPhaseResolution());
+
+    for (int index = 0; index < static_cast<int>(resolutionNames.size()); ++index)
+        resolutionMenu.addItem(20 + index, resolutionNames[static_cast<std::size_t>(index)],
+                               true, resolution == index);
+
+    menu.addSubMenu("Linear Phase Resolution", resolutionMenu);
     menu.addItem(5, "CPU " + juce::String(controller.getCpuLoadPercentage(), 1) + "%", false);
     menu.addItem(6, "Latency " + juce::String(controller.getLatencySampleCount()) + " samples", false);
-    menu.addItem(7, "Oversampling " + juce::String(controller.getOversamplingFactor()) + "x", false);
+    menu.addItem(7, "Oversampling " + juce::String(controller.getOversamplingFactor()) + "x"
+                      + juce::String("  (per-band, right-click a band)"), false);
 
     juce::Component::SafePointer<HeaderBarComponent> safeThis(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&optionsButton),
                        [safeThis](int result)
                        {
-                           if (safeThis == nullptr)
-                               return;
-
-                           if (result == 1)
-                               safeThis->controller.setBypassed(! safeThis->controller.isBypassed());
-                           else if (result == 2)
-                               safeThis->controller.setGainMatchBypass(! safeThis->controller.isGainMatchBypassEnabled());
-                           else if (result == 3)
-                               safeThis->controller.setAnalyserPost(! safeThis->controller.isAnalyserPostEnabled());
-
-                           safeThis->refresh();
+                           if (safeThis != nullptr)
+                               safeThis->applyOptionsMenuAction(result);
                        });
+}
+
+void HeaderBarComponent::applyOptionsMenuAction(int result)
+{
+    if (result == 1)
+        controller.setBypassed(! controller.isBypassed());
+    else if (result == 2)
+        controller.setGainMatchBypass(! controller.isGainMatchBypassEnabled());
+    else if (result == 3)
+        controller.setAnalyserPost(! controller.isAnalyserPostEnabled());
+    else if (result >= 20 && result <= 22)
+        controller.setLinearPhaseResolution(result - 20);
+
+    refresh();
 }
 }
