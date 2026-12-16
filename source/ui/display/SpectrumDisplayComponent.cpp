@@ -637,6 +637,13 @@ void SpectrumDisplayComponent::mouseWheelMove(const juce::MouseEvent& event,
 
 bool SpectrumDisplayComponent::keyPressed(const juce::KeyPress& key)
 {
+    if (key.getTextCharacter() == '?')
+    {
+        if (onShortcutListRequested != nullptr)
+            onShortcutListRequested();
+        return true;
+    }
+
     if (interactionController == nullptr)
         return false;
 

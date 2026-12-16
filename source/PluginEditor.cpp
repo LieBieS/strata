@@ -12,6 +12,11 @@ StrataAudioProcessorEditor::StrataAudioProcessorEditor(StrataAudioProcessor& aud
     addAndMakeVisible(spectrumDisplay);
     addAndMakeVisible(controlStrip);
     addAndMakeVisible(bottomBar);
+    addChildComponent(shortcutOverlay);
+
+    headerBar.onShortcutListRequested = [this] { toggleShortcutOverlay(); };
+    spectrumDisplay.onShortcutListRequested = [this] { toggleShortcutOverlay(); };
+
     setSize(1180, 730);
     startTimerHz(30);
 }
@@ -41,6 +46,11 @@ void StrataAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawHorizontalLine(664, 0.0f, static_cast<float>(getWidth()));
 }
 
+void StrataAudioProcessorEditor::toggleShortcutOverlay()
+{
+    shortcutOverlay.toggleOverlay();
+}
+
 void StrataAudioProcessorEditor::timerCallback()
 {
     if (auto* processor = dynamic_cast<StrataAudioProcessor*>(getAudioProcessor()))
@@ -57,4 +67,5 @@ void StrataAudioProcessorEditor::resized()
     spectrumDisplay.setBounds(0, 67, getWidth(), 478);
     controlStrip.setBounds(0, 545, getWidth(), 120);
     bottomBar.setBounds(0, 665, getWidth(), 40);
+    shortcutOverlay.setBounds(getLocalBounds());
 }

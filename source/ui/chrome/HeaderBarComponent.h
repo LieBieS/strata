@@ -4,6 +4,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
+
 namespace strata
 {
 class HeaderBarComponent final : public juce::Component
@@ -15,6 +17,8 @@ public:
     void resized() override;
     void refresh();
     void applyOptionsMenuAction(int result);
+
+    std::function<void()> onShortcutListRequested;
 
     juce::TextButton& presetControl() noexcept { return presetNameButton; }
     juce::TextButton& savePresetControl() noexcept { return presetsButton; }

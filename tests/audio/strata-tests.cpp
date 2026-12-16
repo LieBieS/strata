@@ -15,6 +15,7 @@
 #include "ui/panels/ControlStripComponent.h"
 #include "ui/chrome/HeaderBarComponent.h"
 #include "ui/chrome/BottomBarComponent.h"
+#include "ui/chrome/ShortcutOverlayComponent.h"
 #include "engine/PresetManager.h"
 #include "engine/WorkflowController.h"
 
@@ -3971,6 +3972,16 @@ bool testWorkflowUi()
         return false;
     }
 
+    auto shortcutListRequested = false;
+    header.onShortcutListRequested = [&shortcutListRequested] { shortcutListRequested = true; };
+    header.applyOptionsMenuAction(8);
+
+    if (! shortcutListRequested)
+    {
+        std::fprintf(stderr, "workflow-ui: options menu did not request shortcut list\n");
+        return false;
+    }
+
     header.refresh();
 
     if (! header.undoControl().isEnabled() || header.compareControl().getButtonText() != "A")
@@ -3994,6 +4005,30 @@ bool testWorkflowUi()
         || ! bottom.cpuControl().getText().contains("CPU"))
     {
         std::fprintf(stderr, "workflow-ui: readouts incorrect\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    strata::ShortcutOverlayComponent shortcutOverlay;
+    shortcutOverlay.setSize(1180, 730);
+    shortcutOverlay.showOverlay();
+
+    juce::Image shortcutImage(juce::Image::ARGB, 1180, 730, true);
+    juce::Graphics shortcutGraphics(shortcutImage);
+    shortcutOverlay.paintEntireComponent(shortcutGraphics, true);
+
+    if (shortcutImage.getPixelAt(590, 365).getAlpha() != 255)
+    {
+        std::fprintf(stderr, "workflow-ui: shortcut overlay did not paint\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    shortcutOverlay.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+
+    if (shortcutOverlay.isVisible())
+    {
+        std::fprintf(stderr, "workflow-ui: escape did not close shortcut overlay\n");
         processor->releaseResources();
         return false;
     }
@@ -4201,6 +4236,15 @@ bool testInteractionPolish()
         || ! probeDisplay.keyPressed(juce::KeyPress('b')) || ! probe.state.bypassed)
     {
         std::fprintf(stderr, "interaction-polish: hover shortcut integration point did not dispatch\n");
+        return false;
+    }
+
+    auto shortcutListRequested = false;
+    probeDisplay.onShortcutListRequested = [&shortcutListRequested] { shortcutListRequested = true; };
+
+    if (! probeDisplay.keyPressed(juce::KeyPress('?', juce::ModifierKeys(), '?')) || ! shortcutListRequested)
+    {
+        std::fprintf(stderr, "interaction-polish: shortcut list key did not dispatch\n");
         return false;
     }
 

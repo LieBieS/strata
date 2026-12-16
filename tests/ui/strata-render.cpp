@@ -4,6 +4,7 @@
 
 #include "dsp/analysis/SpectrumAnalyser.h"
 #include "ui/display/BandInteractionController.h"
+#include "ui/display/SpectrumDisplayComponent.h"
 
 #include <cmath>
 #include <cstdio>
@@ -255,7 +256,28 @@ int main(int argc, char* argv[])
     if (auto* interaction = dynamic_cast<strata::BandInteractionController*>(processor.get()))
         interaction->selectBand(1);
 
-    const auto inputPath = argc > 2 ? juce::String(argv[2]) : juce::String();
+    auto outputPath = juce::String();
+    auto inputPath = juce::String();
+    auto showShortcuts = false;
+
+    for (int index = 1; index < argc; ++index)
+    {
+        const auto argument = juce::String(argv[index]);
+
+        if (argument == "--shortcuts")
+        {
+            showShortcuts = true;
+        }
+        else if (outputPath.isEmpty())
+        {
+            outputPath = argument;
+        }
+        else if (inputPath.isEmpty())
+        {
+            inputPath = argument;
+        }
+    }
+
     renderAudioIntoAnalyser(*processor, inputPath.isNotEmpty() ? juce::File(inputPath) : juce::File());
 
     auto* editor = processor->createEditorAndMakeActive();
@@ -267,12 +289,25 @@ int main(int argc, char* argv[])
     }
 
     editor->setSize(1180, 730);
+
+    if (showShortcuts)
+    {
+        for (auto* child : editor->getChildren())
+        {
+            if (auto* display = dynamic_cast<strata::SpectrumDisplayComponent*>(child))
+            {
+                display->keyPressed(juce::KeyPress('?', juce::ModifierKeys(), '?'));
+                break;
+            }
+        }
+    }
+
     auto image = editor->createComponentSnapshot(editor->getLocalBounds(), false, 1.0f);
 
-    const auto outputPath = argc > 1 ? juce::String(argv[1])
-                                     : juce::File::getCurrentWorkingDirectory()
-                                           .getChildFile("build/ui/strata-editor-1180x730.png")
-                                           .getFullPathName();
+    if (outputPath.isEmpty())
+        outputPath = juce::File::getCurrentWorkingDirectory()
+                         .getChildFile("build/ui/strata-editor-1180x730.png")
+                         .getFullPathName();
     juce::File outputFile(outputPath);
     outputFile.getParentDirectory().createDirectory();
     juce::FileOutputStream outputStream(outputFile);

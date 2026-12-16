@@ -6,6 +6,7 @@
 #include "ui/panels/ControlStripComponent.h"
 #include "ui/chrome/HeaderBarComponent.h"
 #include "ui/chrome/BottomBarComponent.h"
+#include "ui/chrome/ShortcutOverlayComponent.h"
 
 class StrataAudioProcessor;
 
@@ -21,11 +22,13 @@ public:
 
 private:
     void timerCallback() override;
+    void toggleShortcutOverlay();
 
     strata::HeaderBarComponent headerBar;
     strata::SpectrumDisplayComponent spectrumDisplay;
     strata::ControlStripComponent controlStrip;
     strata::BottomBarComponent bottomBar;
+    strata::ShortcutOverlayComponent shortcutOverlay;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessorEditor)
 };

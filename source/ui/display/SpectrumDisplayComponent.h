@@ -12,6 +12,7 @@
 #include <array>
 #include <span>
 #include <vector>
+#include <functional>
 
 namespace strata
 {
@@ -34,6 +35,8 @@ public:
     void mouseDoubleClick(const juce::MouseEvent& event) override;
     void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& details) override;
     bool keyPressed(const juce::KeyPress& key) override;
+
+    std::function<void()> onShortcutListRequested;
 
     int hitTestBand(juce::Point<float> position) const;
     int hitTestFrequencyReadout(juce::Point<float> position) const;

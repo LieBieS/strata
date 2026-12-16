@@ -49,6 +49,7 @@ target_sources(Strata
         source/ui/panels/ControlStripComponent.cpp
         source/ui/chrome/HeaderBarComponent.cpp
         source/ui/chrome/BottomBarComponent.cpp
+        source/ui/chrome/ShortcutOverlayComponent.cpp
 )
 
 target_compile_definitions(Strata

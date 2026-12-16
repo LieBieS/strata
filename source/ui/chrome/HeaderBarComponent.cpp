@@ -270,6 +270,8 @@ void HeaderBarComponent::showOptionsMenu()
     menu.addItem(6, "Latency " + juce::String(controller.getLatencySampleCount()) + " samples", false);
     menu.addItem(7, "Oversampling " + juce::String(controller.getOversamplingFactor()) + "x"
                       + juce::String("  (per-band, right-click a band)"), false);
+    menu.addSeparator();
+    menu.addItem(8, "Shortcuts and gestures");
 
     juce::Component::SafePointer<HeaderBarComponent> safeThis(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&optionsButton),
@@ -288,6 +290,11 @@ void HeaderBarComponent::applyOptionsMenuAction(int result)
         controller.setGainMatchBypass(! controller.isGainMatchBypassEnabled());
     else if (result == 3)
         controller.setAnalyserPost(! controller.isAnalyserPostEnabled());
+    else if (result == 8)
+    {
+        if (onShortcutListRequested != nullptr)
+            onShortcutListRequested();
+    }
     else if (result >= 20 && result <= 22)
         controller.setLinearPhaseResolution(result - 20);
 
