@@ -43,7 +43,10 @@ public:
 
     void prepare(double sampleRate, double smoothingSeconds) noexcept
     {
-        for (auto& extractor : extractors)
+        for (auto& extractor : audioExtractors)
+            extractor.prepare(sampleRate);
+
+        for (auto& extractor : detectorExtractors)
             extractor.prepare(sampleRate);
 
         detector.prepare(sampleRate);
@@ -55,7 +58,13 @@ public:
     {
         currentSettings = settings;
 
-        for (auto& extractor : extractors)
+        for (auto& extractor : audioExtractors)
+            extractor.setRange(settings.lowFrequencyHz,
+                               settings.highFrequencyHz,
+                               settings.lowSlopeDbPerOctave,
+                               settings.highSlopeDbPerOctave);
+
+        for (auto& extractor : detectorExtractors)
             extractor.setRange(settings.lowFrequencyHz,
                                settings.highFrequencyHz,
                                settings.lowSlopeDbPerOctave,
@@ -73,32 +82,55 @@ public:
 
     void reset() noexcept
     {
-        for (auto& extractor : extractors)
+        for (auto& extractor : audioExtractors)
+            extractor.reset();
+
+        for (auto& extractor : detectorExtractors)
             extractor.reset();
 
         detector.reset();
     }
 
-    void extractBlock(const juce::AudioBuffer<float>& input, juce::AudioBuffer<float>& output, int maximumNumSamples) noexcept
+    void extractBlock(const juce::AudioBuffer<float>& audioInput,
+                      juce::AudioBuffer<float>& audioOutput,
+                      const juce::AudioBuffer<float>& detectorInput,
+                      juce::AudioBuffer<float>& detectorOutput,
+                      int maximumNumSamples) noexcept
     {
-        const auto numChannels = std::min({ input.getNumChannels(), output.getNumChannels(), maximumChannels });
-        const auto numSamples = std::min({ input.getNumSamples(), output.getNumSamples(), maximumNumSamples });
+        const auto numChannels = std::min({ audioInput.getNumChannels(),
+                                            audioOutput.getNumChannels(),
+                                            detectorInput.getNumChannels(),
+                                            detectorOutput.getNumChannels(),
+                                            maximumChannels });
+        const auto numSamples = std::min({ audioInput.getNumSamples(),
+                                           audioOutput.getNumSamples(),
+                                           detectorInput.getNumSamples(),
+                                           detectorOutput.getNumSamples(),
+                                           maximumNumSamples });
 
         for (int channel = 0; channel < numChannels; ++channel)
         {
-            const auto* source = input.getReadPointer(channel);
-            auto* destination = output.getWritePointer(channel);
-            auto& extractor = extractors[static_cast<std::size_t>(channel)];
+            const auto* audioSource = audioInput.getReadPointer(channel);
+            auto* audioDestination = audioOutput.getWritePointer(channel);
+            const auto* detectorSource = detectorInput.getReadPointer(channel);
+            auto* detectorDestination = detectorOutput.getWritePointer(channel);
+            auto& audioExtractor = audioExtractors[static_cast<std::size_t>(channel)];
+            auto& detectorExtractor = detectorExtractors[static_cast<std::size_t>(channel)];
 
             for (int sample = 0; sample < numSamples; ++sample)
-                destination[sample] = extractor.processSample(source[sample]);
+            {
+                audioDestination[sample] = audioExtractor.processSample(audioSource[sample]);
+                detectorDestination[sample] = detectorExtractor.processSample(detectorSource[sample]);
+            }
         }
     }
 
-    void processBlock(juce::AudioBuffer<float>& buffer, int maximumNumSamples) noexcept
+    void processBlock(const juce::AudioBuffer<float>& detectorBuffer,
+                      juce::AudioBuffer<float>& audioBuffer,
+                      int maximumNumSamples) noexcept
     {
-        const auto numChannels = std::min(buffer.getNumChannels(), maximumChannels);
-        const auto numSamples = std::min(buffer.getNumSamples(), maximumNumSamples);
+        const auto numChannels = std::min({ detectorBuffer.getNumChannels(), audioBuffer.getNumChannels(), maximumChannels });
+        const auto numSamples = std::min({ detectorBuffer.getNumSamples(), audioBuffer.getNumSamples(), maximumNumSamples });
 
         for (int sample = 0; sample < numSamples; ++sample)
         {
@@ -108,7 +140,7 @@ public:
             {
                 for (int channel = 0; channel < numChannels; ++channel)
                 {
-                    const auto value = buffer.getSample(channel, sample);
+                    const auto value = detectorBuffer.getSample(channel, sample);
                     detectorInput += value * value;
                 }
 
@@ -117,7 +149,7 @@ public:
             else
             {
                 for (int channel = 0; channel < numChannels; ++channel)
-                    detectorInput = std::max(detectorInput, std::abs(buffer.getSample(channel, sample)));
+                    detectorInput = std::max(detectorInput, std::abs(detectorBuffer.getSample(channel, sample)));
             }
 
             const auto envelope = detector.processSample(detectorInput);
@@ -136,7 +168,7 @@ public:
 
             for (int channel = 0; channel < numChannels; ++channel)
             {
-                auto* samples = buffer.getWritePointer(channel);
+                auto* samples = audioBuffer.getWritePointer(channel);
                 samples[sample] *= totalGain;
             }
         }
@@ -153,7 +185,8 @@ public:
     }
 
 private:
-    std::array<RegionExtractionFilter, maximumChannels> extractors;
+    std::array<RegionExtractionFilter, maximumChannels> audioExtractors;
+    std::array<RegionExtractionFilter, maximumChannels> detectorExtractors;
     EnvelopeDetector detector;
     RegionDynamicsSettings currentSettings;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> staticGainSmoothed { 1.0f };

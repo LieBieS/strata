@@ -251,6 +251,8 @@ perf recorded. Human checkpoint: does it feel Pro-Q class for static work.**
 - Pass: release time varies in expected direction on synthetic material.
 
 ### T026 - Lookahead
+**Status: COMPLETE**
+
 - Deliverable: detector lookahead 0/1/5/10/20 ms, audio delay line,
   latency constant-compensated. Test: reported latency exact.
 - Verify: `./build/tests/strata-tests --testcase=latency`

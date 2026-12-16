@@ -994,21 +994,47 @@ bool testUntouchedPassthrough()
     }
 
     processor->prepareToPlay(sampleRate, blockSize);
-    juce::AudioBuffer<float> input(channels, blockSize);
-    fillDeterministicInput(input);
-    juce::AudioBuffer<float> output;
-    output.makeCopyOf(input, true);
+    const auto latency = processor->getLatencySamples();
+    constexpr int totalBlocks = 5;
+    constexpr int totalSamples = blockSize * totalBlocks;
+    std::vector<std::vector<float>> input(channels, std::vector<float>(totalSamples));
+    std::vector<std::vector<float>> output(channels, std::vector<float>(totalSamples));
+    juce::Random random(0x51a7a);
+
+    for (int channel = 0; channel < channels; ++channel)
+        for (int sample = 0; sample < totalSamples; ++sample)
+            input[static_cast<std::size_t>(channel)][static_cast<std::size_t>(sample)] = random.nextFloat() * 2.0f - 1.0f;
+
+    juce::AudioBuffer<float> buffer(channels, blockSize);
     juce::MidiBuffer midi;
-    processor->processBlock(output, midi);
+
+    for (int block = 0; block < totalBlocks; ++block)
+    {
+        for (int channel = 0; channel < channels; ++channel)
+            for (int sample = 0; sample < blockSize; ++sample)
+                buffer.setSample(channel, sample, input[static_cast<std::size_t>(channel)][static_cast<std::size_t>(block * blockSize + sample)]);
+
+        processor->processBlock(buffer, midi);
+
+        for (int channel = 0; channel < channels; ++channel)
+            for (int sample = 0; sample < blockSize; ++sample)
+                output[static_cast<std::size_t>(channel)][static_cast<std::size_t>(block * blockSize + sample)] = buffer.getSample(channel, sample);
+    }
+
     processor->releaseResources();
 
     auto maximumDifference = 0.0f;
 
     for (int channel = 0; channel < channels; ++channel)
+    {
         for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto outputIndex = sample + latency;
             maximumDifference = std::max(maximumDifference,
-                                         std::abs(output.getSample(channel, sample)
-                                                  - input.getSample(channel, sample)));
+                                         std::abs(output[static_cast<std::size_t>(channel)][static_cast<std::size_t>(outputIndex)]
+                                                  - input[static_cast<std::size_t>(channel)][static_cast<std::size_t>(sample)]));
+        }
+    }
 
     if (maximumDifference > 0.00001f)
     {
@@ -1156,6 +1182,72 @@ double measureDetectorReleaseAfterTone(strata::EnvelopeDetector& detector, doubl
     }
 
     return -1.0;
+}
+
+
+bool testLatency()
+{
+    auto expectedLatency = -1;
+
+    for (const auto lookaheadChoice : { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f })
+    {
+        auto processor = makeProcessor();
+
+        if (processor == nullptr || ! configureRegionCompressor(*processor, 1.0f)
+            || ! setHostedParameter(*processor, "band0Lookahead", lookaheadChoice))
+        {
+            std::fprintf(stderr, "latency: failed to configure processor\n");
+            return false;
+        }
+
+        processor->prepareToPlay(sampleRate, blockSize);
+        const auto reportedLatency = processor->getLatencySamples();
+
+        if (expectedLatency < 0)
+            expectedLatency = reportedLatency;
+        else if (reportedLatency != expectedLatency)
+        {
+            std::fprintf(stderr, "latency: reported latency changed from %d to %d\n",
+                         expectedLatency, reportedLatency);
+            return false;
+        }
+
+        juce::AudioBuffer<float> buffer(channels, blockSize);
+        juce::MidiBuffer midi;
+        auto measuredLatency = -1;
+
+        for (int block = 0; block < 8 && measuredLatency < 0; ++block)
+        {
+            buffer.clear();
+
+            if (block == 0)
+                for (int channel = 0; channel < channels; ++channel)
+                    buffer.setSample(channel, 0, 1.0f);
+
+            processor->processBlock(buffer, midi);
+
+            for (int sample = 0; sample < blockSize; ++sample)
+            {
+                if (std::abs(buffer.getSample(0, sample)) > 0.5f)
+                {
+                    measuredLatency = block * blockSize + sample;
+                    break;
+                }
+            }
+        }
+
+        processor->releaseResources();
+
+        if (measuredLatency != reportedLatency)
+        {
+            std::fprintf(stderr,
+                         "latency: choice %.0f measured %d reported %d\n",
+                         lookaheadChoice, measuredLatency, reportedLatency);
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool testAutoRelease()
@@ -1506,6 +1598,7 @@ constexpr TestCase testCases[] = {
     { "untouched-passthrough", testUntouchedPassthrough },
     { "lr-reconstruction", testLrReconstruction },
     { "detector", testDetector },
+    { "latency", testLatency },
     { "auto-release", testAutoRelease },
     { "gain-computer", testGainComputer },
     { "display-smoke", testDisplaySmoke },

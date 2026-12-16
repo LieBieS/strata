@@ -50,6 +50,12 @@ int slopeFromParameter(float value) noexcept
     return (juce::jlimit(0, 7, juce::roundToInt(value)) + 1) * 6;
 }
 
+float lookaheadMsFromParameter(float value) noexcept
+{
+    constexpr float lookaheadMs[] = { 0.0f, 1.0f, 5.0f, 10.0f, 20.0f };
+    return lookaheadMs[static_cast<std::size_t>(juce::jlimit(0, 4, juce::roundToInt(value)))];
+}
+
 void encodeMidSide(juce::AudioBuffer<float>& buffer)
 {
     if (buffer.getNumChannels() < 2)
@@ -118,6 +124,7 @@ StrataAudioProcessor::StrataAudioProcessor()
         bandAutoReleaseParameters[index] = parameters.getRawParameterValue(prefix + "AutoRelease");
         bandRangeParameters[index] = parameters.getRawParameterValue(prefix + "Range");
         bandDetectorParameters[index] = parameters.getRawParameterValue(prefix + "Detector");
+        bandLookaheadParameters[index] = parameters.getRawParameterValue(prefix + "Lookahead");
     }
 }
 
@@ -215,6 +222,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout StrataAudioProcessor::create
         layout.push_back(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID(prefix + "Detector", 1), name + " Detector",
             juce::StringArray { "Peak", "RMS" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "Lookahead", 1), name + " Lookahead",
+            juce::StringArray { "0 ms", "1 ms", "5 ms", "10 ms", "20 ms" }, 0));
     }
 
     return { layout.begin(), layout.end() };
@@ -293,10 +303,28 @@ void StrataAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
     dryBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
     regionInputBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+    detectorInputBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
     untouchedBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
 
     for (auto& buffer : regionBandBuffers)
         buffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+
+    for (auto& buffer : regionDetectorBuffers)
+        buffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+
+    auto usesRegionDynamics = false;
+
+    for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
+    {
+        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto isRegion = juce::roundToInt(bandTypeParameters[index]->load(std::memory_order_relaxed)) == 1;
+        const auto fullDynamics = juce::roundToInt(bandDynamicsModeParameters[index]->load(std::memory_order_relaxed)) == 2;
+        usesRegionDynamics = usesRegionDynamics || (active && isRegion && fullDynamics);
+    }
+
+    const auto maximumLookaheadSamples = static_cast<int>(std::lround(sampleRate * 0.02));
+    setLatencySamples(usesRegionDynamics ? maximumLookaheadSamples : 0);
+    lookaheadDelayLine.prepare(juce::jmax(1, getTotalNumOutputChannels()), maximumLookaheadSamples, samplesPerBlock);
 
     for (auto& band : regionDynamicsBands)
     {
@@ -373,6 +401,14 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     if (inputGainActive)
         applySmoothedGain(buffer, inputGainSmoothed);
 
+    const auto latencySamples = getLatencySamples();
+
+    if (latencySamples > 0)
+    {
+        lookaheadDelayLine.writeBlock(buffer);
+        lookaheadDelayLine.readBlock(latencySamples, buffer, buffer.getNumSamples());
+    }
+
     if (wetActive)
     {
         const auto numChannels = juce::jmin(buffer.getNumChannels(), dryBuffer.getNumChannels());
@@ -422,8 +458,26 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
             auto& regionBand = regionDynamicsBands[index];
             auto& regionBuffer = regionBandBuffers[index];
+            auto& detectorBuffer = regionDetectorBuffers[index];
             regionBand.setSettings(regionSettingsForBand(static_cast<int>(index)));
-            regionBand.extractBlock(regionInputBuffer, regionBuffer, numSamples);
+
+            const auto lookaheadMs = lookaheadMsFromParameter(bandLookaheadParameters[index]->load(std::memory_order_relaxed));
+            const auto lookaheadSamples = static_cast<int>(std::lround(getSampleRate() * lookaheadMs / 1000.0f));
+            const auto detectorDelaySamples = latencySamples - std::min(lookaheadSamples, latencySamples);
+            const auto useAdvancedDetector = latencySamples > 0 && detectorDelaySamples < latencySamples;
+
+            if (useAdvancedDetector)
+            {
+                lookaheadDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
+
+                if (midSideActive)
+                    encodeMidSide(detectorInputBuffer);
+            }
+
+            const auto& detectorInput = useAdvancedDetector ? detectorInputBuffer : regionInputBuffer;
+            regionBand.extractBlock(regionInputBuffer, regionBuffer,
+                                    detectorInput, detectorBuffer,
+                                    numSamples);
 
             for (int channel = 0; channel < numChannels; ++channel)
             {
@@ -434,7 +488,7 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                     untouched[sample] -= extracted[sample];
             }
 
-            regionBand.processBlock(regionBuffer, numSamples);
+            regionBand.processBlock(detectorBuffer, regionBuffer, numSamples);
 
             for (int channel = 0; channel < numChannels; ++channel)
                 buffer.addFrom(channel, 0, regionBuffer, channel, 0, numSamples);

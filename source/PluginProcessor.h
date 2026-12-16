@@ -6,6 +6,7 @@
 #include "dsp/StaticEQBand.h"
 #include "dsp/analysis/SpectrumAnalyser.h"
 #include "dsp/dynamics/RegionDynamicsBand.h"
+#include "dsp/IntegerBlockDelayLine.h"
 #include "ui/display/BandVisualState.h"
 #include "ui/display/BandInteractionController.h"
 
@@ -106,6 +107,7 @@ private:
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandAutoReleaseParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandRangeParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandDetectorParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandLookaheadParameters {};
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inputGainSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGainSmoothed { 1.0f };
@@ -116,8 +118,11 @@ private:
     std::array<strata::StaticEQBand, strata::BandModel::maxBands> staticEqBands;
     std::array<strata::RegionDynamicsBand, strata::BandModel::maxBands> regionDynamicsBands;
     std::array<juce::AudioBuffer<float>, strata::BandModel::maxBands> regionBandBuffers;
+    std::array<juce::AudioBuffer<float>, strata::BandModel::maxBands> regionDetectorBuffers;
     juce::AudioBuffer<float> regionInputBuffer;
+    juce::AudioBuffer<float> detectorInputBuffer;
     juce::AudioBuffer<float> untouchedBuffer;
+    strata::IntegerBlockDelayLine lookaheadDelayLine;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessor)
 };
