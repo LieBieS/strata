@@ -108,6 +108,7 @@ private:
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandRangeParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandDetectorParameters {};
     std::array<std::atomic<float>*, strata::BandModel::maxBands> bandLookaheadParameters {};
+    std::array<std::atomic<float>*, strata::BandModel::maxBands> bandRoutingParameters {};
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inputGainSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGainSmoothed { 1.0f };

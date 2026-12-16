@@ -260,6 +260,8 @@ perf recorded. Human checkpoint: does it feel Pro-Q class for static work.**
   across lookahead/oversampling switches.
 
 ### T027 - M/S matrix + routing
+**Status: COMPLETE**
+
 - Deliverable: L/R or M/S processing domain, per-band mid/side/stereo
   routing. Test: mid-only band leaves side channel bit-identical.
 - Verify: `./build/tests/strata-tests --testcase=ms-routing`

@@ -56,7 +56,42 @@ float lookaheadMsFromParameter(float value) noexcept
     return lookaheadMs[static_cast<std::size_t>(juce::jlimit(0, 4, juce::roundToInt(value)))];
 }
 
-void encodeMidSide(juce::AudioBuffer<float>& buffer)
+enum class BandRouting
+{
+    stereo,
+    mid,
+    side,
+    left,
+    right
+};
+
+BandRouting routingFromParameter(float value) noexcept
+{
+    return static_cast<BandRouting>(juce::jlimit(0, 4, juce::roundToInt(value)));
+}
+
+bool routingUsesMidSide(BandRouting routing) noexcept
+{
+    return routing == BandRouting::mid || routing == BandRouting::side;
+}
+
+bool routingUsesLeftRight(BandRouting routing) noexcept
+{
+    return routing == BandRouting::left || routing == BandRouting::right;
+}
+
+int routedChannel(BandRouting routing) noexcept
+{
+    if (routing == BandRouting::mid || routing == BandRouting::left)
+        return 0;
+
+    if (routing == BandRouting::side || routing == BandRouting::right)
+        return 1;
+
+    return -1;
+}
+
+void encodeMidSide(juce::AudioBuffer<float>& buffer, int numSamples)
 {
     if (buffer.getNumChannels() < 2)
         return;
@@ -64,7 +99,7 @@ void encodeMidSide(juce::AudioBuffer<float>& buffer)
     auto* left = buffer.getWritePointer(0);
     auto* right = buffer.getWritePointer(1);
 
-    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+    for (int sample = 0; sample < numSamples; ++sample)
     {
         const auto leftValue = left[sample];
         const auto rightValue = right[sample];
@@ -73,7 +108,12 @@ void encodeMidSide(juce::AudioBuffer<float>& buffer)
     }
 }
 
-void decodeMidSide(juce::AudioBuffer<float>& buffer)
+void encodeMidSide(juce::AudioBuffer<float>& buffer)
+{
+    encodeMidSide(buffer, buffer.getNumSamples());
+}
+
+void decodeMidSide(juce::AudioBuffer<float>& buffer, int numSamples)
 {
     if (buffer.getNumChannels() < 2)
         return;
@@ -81,13 +121,50 @@ void decodeMidSide(juce::AudioBuffer<float>& buffer)
     auto* left = buffer.getWritePointer(0);
     auto* right = buffer.getWritePointer(1);
 
-    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+    for (int sample = 0; sample < numSamples; ++sample)
     {
         const auto mid = left[sample];
         const auto side = right[sample];
         left[sample] = mid + side;
         right[sample] = mid - side;
     }
+}
+
+void decodeMidSide(juce::AudioBuffer<float>& buffer)
+{
+    decodeMidSide(buffer, buffer.getNumSamples());
+}
+
+void transformToRoutingDomain(juce::AudioBuffer<float>& buffer,
+                              BandRouting routing,
+                              bool processingMidSide,
+                              int numSamples)
+{
+    if (routingUsesMidSide(routing) && ! processingMidSide)
+        encodeMidSide(buffer, numSamples);
+    else if (routingUsesLeftRight(routing) && processingMidSide)
+        decodeMidSide(buffer, numSamples);
+}
+
+void transformFromRoutingDomain(juce::AudioBuffer<float>& buffer,
+                                BandRouting routing,
+                                bool processingMidSide,
+                                int numSamples)
+{
+    if (routingUsesMidSide(routing) && ! processingMidSide)
+        decodeMidSide(buffer, numSamples);
+    else if (routingUsesLeftRight(routing) && processingMidSide)
+        encodeMidSide(buffer, numSamples);
+}
+
+void clearUnroutedChannel(juce::AudioBuffer<float>& buffer, BandRouting routing, int numSamples)
+{
+    const auto channelToKeep = routedChannel(routing);
+
+    if (channelToKeep < 0 || buffer.getNumChannels() < 2)
+        return;
+
+    buffer.clear(1 - channelToKeep, 0, numSamples);
 }
 }
 
@@ -125,6 +202,7 @@ StrataAudioProcessor::StrataAudioProcessor()
         bandRangeParameters[index] = parameters.getRawParameterValue(prefix + "Range");
         bandDetectorParameters[index] = parameters.getRawParameterValue(prefix + "Detector");
         bandLookaheadParameters[index] = parameters.getRawParameterValue(prefix + "Lookahead");
+        bandRoutingParameters[index] = parameters.getRawParameterValue(prefix + "Routing");
     }
 }
 
@@ -225,6 +303,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout StrataAudioProcessor::create
         layout.push_back(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID(prefix + "Lookahead", 1), name + " Lookahead",
             juce::StringArray { "0 ms", "1 ms", "5 ms", "10 ms", "20 ms" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "Routing", 1), name + " Routing",
+            juce::StringArray { "Stereo", "Mid", "Side", "Left", "Right" }, 0));
     }
 
     return { layout.begin(), layout.end() };
@@ -440,14 +521,6 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         const auto numChannels = juce::jmin(buffer.getNumChannels(), regionInputBuffer.getNumChannels());
         const auto numSamples = juce::jmin(buffer.getNumSamples(), regionInputBuffer.getNumSamples());
 
-        for (int channel = 0; channel < numChannels; ++channel)
-        {
-            regionInputBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
-            untouchedBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
-        }
-
-        buffer.clear();
-
         for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
         {
             const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
@@ -460,6 +533,13 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             auto& regionBuffer = regionBandBuffers[index];
             auto& detectorBuffer = regionDetectorBuffers[index];
             regionBand.setSettings(regionSettingsForBand(static_cast<int>(index)));
+            const auto routing = routingFromParameter(bandRoutingParameters[index]->load(std::memory_order_relaxed));
+
+            for (int channel = 0; channel < numChannels; ++channel)
+                regionInputBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
+
+            transformToRoutingDomain(regionInputBuffer, routing, midSideActive, numSamples);
+            clearUnroutedChannel(regionInputBuffer, routing, numSamples);
 
             const auto lookaheadMs = lookaheadMsFromParameter(bandLookaheadParameters[index]->load(std::memory_order_relaxed));
             const auto lookaheadSamples = static_cast<int>(std::lround(getSampleRate() * lookaheadMs / 1000.0f));
@@ -471,7 +551,10 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 lookaheadDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
 
                 if (midSideActive)
-                    encodeMidSide(detectorInputBuffer);
+                    encodeMidSide(detectorInputBuffer, numSamples);
+
+                transformToRoutingDomain(detectorInputBuffer, routing, midSideActive, numSamples);
+                clearUnroutedChannel(detectorInputBuffer, routing, numSamples);
             }
 
             const auto& detectorInput = useAdvancedDetector ? detectorInputBuffer : regionInputBuffer;
@@ -480,22 +563,31 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                                     numSamples);
 
             for (int channel = 0; channel < numChannels; ++channel)
-            {
-                auto* untouched = untouchedBuffer.getWritePointer(channel);
-                const auto* extracted = regionBuffer.getReadPointer(channel);
-
-                for (int sample = 0; sample < numSamples; ++sample)
-                    untouched[sample] -= extracted[sample];
-            }
+                untouchedBuffer.copyFrom(channel, 0, regionBuffer, channel, 0, numSamples);
 
             regionBand.processBlock(detectorBuffer, regionBuffer, numSamples);
 
             for (int channel = 0; channel < numChannels; ++channel)
-                buffer.addFrom(channel, 0, regionBuffer, channel, 0, numSamples);
-        }
+            {
+                auto* processed = regionBuffer.getWritePointer(channel);
+                const auto* unprocessed = untouchedBuffer.getReadPointer(channel);
 
-        for (int channel = 0; channel < numChannels; ++channel)
-            buffer.addFrom(channel, 0, untouchedBuffer, channel, 0, numSamples);
+                for (int sample = 0; sample < numSamples; ++sample)
+                    processed[sample] -= unprocessed[sample];
+            }
+
+            transformFromRoutingDomain(regionBuffer, routing, midSideActive, numSamples);
+
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                auto* output = buffer.getWritePointer(channel);
+                const auto* delta = regionBuffer.getReadPointer(channel);
+
+                for (int sample = 0; sample < numSamples; ++sample)
+                    if (delta[sample] > 0.0f || delta[sample] < 0.0f)
+                        output[sample] += delta[sample];
+            }
+        }
     }
 
     for (std::size_t index = 0; index < staticEqBands.size(); ++index)

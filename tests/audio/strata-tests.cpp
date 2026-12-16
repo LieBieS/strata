@@ -1185,6 +1185,72 @@ double measureDetectorReleaseAfterTone(strata::EnvelopeDetector& detector, doubl
 }
 
 
+
+bool testMSRouting()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr || ! configureRegionCompressor(*processor, 4.0f)
+        || ! setHostedParameter(*processor, "band0Routing", 1.0f))
+    {
+        std::fprintf(stderr, "ms-routing: failed to configure processor\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+    const auto latency = processor->getLatencySamples();
+    constexpr int totalBlocks = 5;
+    constexpr int totalSamples = totalBlocks * blockSize;
+    constexpr double pi = juce::MathConstants<double>::pi;
+    std::vector<std::vector<float>> input(channels, std::vector<float>(totalSamples));
+    std::vector<std::vector<float>> output(channels, std::vector<float>(totalSamples));
+
+    for (int sampleIndex = 0; sampleIndex < totalSamples; ++sampleIndex)
+    {
+        const auto value = static_cast<float>(0.5 * std::sin(2.0 * pi * 316.227766 * sampleIndex / sampleRate));
+        input[0][static_cast<std::size_t>(sampleIndex)] = value;
+        input[1][static_cast<std::size_t>(sampleIndex)] = -value;
+    }
+
+    juce::AudioBuffer<float> buffer(channels, blockSize);
+    juce::MidiBuffer midi;
+
+    for (int block = 0; block < totalBlocks; ++block)
+    {
+        for (int channel = 0; channel < channels; ++channel)
+            for (int sample = 0; sample < blockSize; ++sample)
+                buffer.setSample(channel, sample, input[static_cast<std::size_t>(channel)][static_cast<std::size_t>(block * blockSize + sample)]);
+
+        processor->processBlock(buffer, midi);
+
+        for (int channel = 0; channel < channels; ++channel)
+            for (int sample = 0; sample < blockSize; ++sample)
+                output[static_cast<std::size_t>(channel)][static_cast<std::size_t>(block * blockSize + sample)] = buffer.getSample(channel, sample);
+    }
+
+    processor->releaseResources();
+
+    for (int channel = 0; channel < channels; ++channel)
+    {
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto outputIndex = sample + latency;
+
+            const auto outputValue = output[static_cast<std::size_t>(channel)][static_cast<std::size_t>(outputIndex)];
+            const auto inputValue = input[static_cast<std::size_t>(channel)][static_cast<std::size_t>(sample)];
+
+            if (std::memcmp(&outputValue, &inputValue, sizeof(float)) != 0)
+            {
+                std::fprintf(stderr, "ms-routing: side channel is not bit-identical ch%d sample%d in %.9g out %.9g diff %.9g\n",
+                             channel, sample, inputValue, outputValue, outputValue - inputValue);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 bool testLatency()
 {
     auto expectedLatency = -1;
@@ -1598,6 +1664,7 @@ constexpr TestCase testCases[] = {
     { "untouched-passthrough", testUntouchedPassthrough },
     { "lr-reconstruction", testLrReconstruction },
     { "detector", testDetector },
+    { "ms-routing", testMSRouting },
     { "latency", testLatency },
     { "auto-release", testAutoRelease },
     { "gain-computer", testGainComputer },
