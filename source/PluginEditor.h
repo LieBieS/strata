@@ -4,6 +4,8 @@
 
 #include "ui/display/SpectrumDisplayComponent.h"
 #include "ui/panels/ControlStripComponent.h"
+#include "ui/panels/HeaderBarComponent.h"
+#include "ui/panels/BottomBarComponent.h"
 
 class StrataAudioProcessor;
 
@@ -20,8 +22,10 @@ public:
 private:
     void timerCallback() override;
 
+    strata::HeaderBarComponent headerBar;
     strata::SpectrumDisplayComponent spectrumDisplay;
     strata::ControlStripComponent controlStrip;
+    strata::BottomBarComponent bottomBar;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StrataAudioProcessorEditor)
 };

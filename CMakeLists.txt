@@ -42,8 +42,11 @@ target_sources(Strata
         source/PluginProcessor.cpp
         source/PluginEditor.cpp
         source/engine/BandModel.cpp
+        source/engine/PresetManager.cpp
         source/ui/display/SpectrumDisplayComponent.cpp
         source/ui/panels/ControlStripComponent.cpp
+        source/ui/panels/HeaderBarComponent.cpp
+        source/ui/panels/BottomBarComponent.cpp
 )
 
 target_compile_definitions(Strata

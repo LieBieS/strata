@@ -19,13 +19,15 @@ public:
     void paint(juce::Graphics& graphics) override;
     void resized() override;
     void refresh();
+    void selectDynamicsMode(int mode);
 
     juce::Slider& frequencyControl() noexcept { return frequencySlider; }
     juce::Slider& gainControl() noexcept { return gainSlider; }
     juce::Slider& qControl() noexcept { return qSlider; }
     juce::Slider& slopeControl() noexcept { return slopeSlider; }
     juce::ComboBox& shapeControl() noexcept { return shapeSelector; }
-    juce::ComboBox& dynamicsModeControl() noexcept { return dynamicsModeSelector; }
+    juce::TextButton& dynamicsModeButton(int index) { return dynamicsModeButtons[static_cast<std::size_t>(index)]; }
+    int visibleDynamicsMode() const noexcept;
     juce::Slider& thresholdControl() noexcept { return thresholdSlider; }
 
     static constexpr int preferredHeight = 150;
@@ -51,6 +53,8 @@ private:
     int countSelectedBands() const;
     bool gainIsRelevant(TPTShape shape) const;
     bool slopeIsRelevant(TPTShape shape) const;
+    void setControlVisible(juce::Component& component, bool visible);
+    void setDynamicsModeVisual(int mode);
 
     const BandVisualStateProvider& bandProvider;
     BandInteractionController& interactionController;
@@ -66,7 +70,9 @@ private:
     juce::Label gainLabel;
     juce::Label qLabel;
     juce::Label slopeLabel;
-    juce::ComboBox dynamicsModeSelector;
+    std::array<juce::TextButton, 3> dynamicsModeButtons {
+        juce::TextButton("OFF"), juce::TextButton("DYNEQ"), juce::TextButton("FULL")
+    };
     juce::Label dynamicsModeLabel;
     juce::Slider thresholdSlider;
     juce::Slider ratioSlider;
@@ -84,10 +90,14 @@ private:
     juce::ComboBox routingSelector;
     juce::ComboBox detectorSelector;
     juce::ComboBox lookaheadSelector;
+    juce::Label routingLabel;
+    juce::Label detectorLabel;
+    juce::Label lookaheadLabel;
     juce::TextButton autoReleaseButton { "AUTO REL" };
     juce::Rectangle<int> grMeterBounds;
 
     bool updatingControls = false;
+    int layoutSignature = -1;
     AdjustmentKind gestureKind = AdjustmentKind::none;
     double gestureStartControlValue = 0.0;
     std::array<BandVisualState, 32> gestureStartStates {};

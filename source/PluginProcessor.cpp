@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <limits>
+
 namespace
 {
 constexpr double smoothingSeconds = 0.02;
@@ -56,6 +58,17 @@ float lookaheadMsFromParameter(float value) noexcept
     return lookaheadMs[static_cast<std::size_t>(juce::jlimit(0, 4, juce::roundToInt(value)))];
 }
 
+strata::SaturationModel saturationModelFromParameter(float value) noexcept
+{
+    return static_cast<strata::SaturationModel>(juce::jlimit(0, 2, juce::roundToInt(value)));
+}
+
+int saturationFactorFromParameter(float value) noexcept
+{
+    constexpr int factors[] = { 2, 4, 8 };
+    return factors[static_cast<std::size_t>(juce::jlimit(0, 2, juce::roundToInt(value)))];
+}
+
 enum class BandRouting
 {
     stereo,
@@ -108,11 +121,6 @@ void encodeMidSide(juce::AudioBuffer<float>& buffer, int numSamples)
     }
 }
 
-void encodeMidSide(juce::AudioBuffer<float>& buffer)
-{
-    encodeMidSide(buffer, buffer.getNumSamples());
-}
-
 void decodeMidSide(juce::AudioBuffer<float>& buffer, int numSamples)
 {
     if (buffer.getNumChannels() < 2)
@@ -128,11 +136,6 @@ void decodeMidSide(juce::AudioBuffer<float>& buffer, int numSamples)
         left[sample] = mid + side;
         right[sample] = mid - side;
     }
-}
-
-void decodeMidSide(juce::AudioBuffer<float>& buffer)
-{
-    decodeMidSide(buffer, buffer.getNumSamples());
 }
 
 void transformToRoutingDomain(juce::AudioBuffer<float>& buffer,
@@ -166,11 +169,73 @@ void clearUnroutedChannel(juce::AudioBuffer<float>& buffer, BandRouting routing,
 
     buffer.clear(1 - channelToKeep, 0, numSamples);
 }
+
+float measureMeanSquare(const juce::AudioBuffer<float>& buffer, int numSamples) noexcept
+{
+    const auto channels = juce::jmin(buffer.getNumChannels(), 2);
+    const auto samples = juce::jmin(buffer.getNumSamples(), numSamples);
+
+    if (channels <= 0 || samples <= 0)
+        return 0.0f;
+
+    auto sumSquares = 0.0;
+
+    for (int channel = 0; channel < channels; ++channel)
+    {
+        const auto* data = buffer.getReadPointer(channel);
+
+        for (int sample = 0; sample < samples; ++sample)
+        {
+            const auto value = static_cast<double>(data[sample]);
+            sumSquares += value * value;
+        }
+    }
+
+    return static_cast<float>(sumSquares / static_cast<double>(channels * samples));
 }
+}
+
+class StateSnapshotUndoableAction final : public juce::UndoableAction
+{
+public:
+    StateSnapshotUndoableAction(StrataAudioProcessor& processorToUse,
+                                juce::ValueTree beforeState,
+                                juce::ValueTree afterState)
+        : processor(processorToUse), before(std::move(beforeState)), after(std::move(afterState))
+    {
+    }
+
+    bool perform() override
+    {
+        if (skipInitialPerform)
+        {
+            skipInitialPerform = false;
+            return true;
+        }
+
+        processor.applyValueTreeState(after);
+        return true;
+    }
+
+    bool undo() override
+    {
+        processor.applyValueTreeState(before);
+        return true;
+    }
+
+    int getSizeInUnits() override { return 10; }
+
+private:
+    StrataAudioProcessor& processor;
+    juce::ValueTree before;
+    juce::ValueTree after;
+    bool skipInitialPerform = true;
+};
 
 StrataAudioProcessor::StrataAudioProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
+                         .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
@@ -179,6 +244,10 @@ StrataAudioProcessor::StrataAudioProcessor()
     dryWetParameter = parameters.getRawParameterValue("dryWet");
     modeParameter = parameters.getRawParameterValue("mode");
     msEncodeParameter = parameters.getRawParameterValue("msEncode");
+    analyserPostParameter = parameters.getRawParameterValue("analyserPost");
+    bypassParameter = parameters.getRawParameterValue("bypass");
+    gainMatchBypassParameter = parameters.getRawParameterValue("gainMatchBypass");
+    linearPhaseResolutionParameter = parameters.getRawParameterValue("linearPhaseResolution");
     parameterBandIndices.fill(-1);
     parameterKinds.fill(BandParameterKind::none);
     parametersByIndex.fill(nullptr);
@@ -207,6 +276,19 @@ StrataAudioProcessor::StrataAudioProcessor()
         bandDetectorParameters[index] = parameters.getRawParameterValue(prefix + "Detector");
         bandLookaheadParameters[index] = parameters.getRawParameterValue(prefix + "Lookahead");
         bandRoutingParameters[index] = parameters.getRawParameterValue(prefix + "Routing");
+        bandDirectionParameters[index] = parameters.getRawParameterValue(prefix + "Direction");
+        bandSidechainParameters[index] = parameters.getRawParameterValue(prefix + "Sidechain");
+        bandAuditionParameters[index] = parameters.getRawParameterValue(prefix + "Audition");
+        bandMuteParameters[index] = parameters.getRawParameterValue(prefix + "Mute");
+        bandSoloParameters[index] = parameters.getRawParameterValue(prefix + "Solo");
+        bandBypassParameters[index] = parameters.getRawParameterValue(prefix + "Bypass");
+        bandOutputGainParameters[index] = parameters.getRawParameterValue(prefix + "OutputGain");
+        bandLimiterParameters[index] = parameters.getRawParameterValue(prefix + "Limiter");
+        bandSaturationEnabledParameters[index] = parameters.getRawParameterValue(prefix + "SaturationEnabled");
+        bandSaturationModelParameters[index] = parameters.getRawParameterValue(prefix + "SaturationModel");
+        bandSaturationDriveParameters[index] = parameters.getRawParameterValue(prefix + "SaturationDrive");
+        bandSaturationMixParameters[index] = parameters.getRawParameterValue(prefix + "SaturationMix");
+        bandSaturationOversamplingParameters[index] = parameters.getRawParameterValue(prefix + "SaturationOversampling");
     }
 
     for (std::size_t index = 0; index < strata::BandModel::maxBands; ++index)
@@ -238,6 +320,9 @@ StrataAudioProcessor::StrataAudioProcessor()
 
         updateCachedBandBits(static_cast<int>(index));
     }
+
+    presetManager.setFactoryPresets(createFactoryPresetDefinitions());
+    resetCompareStates();
 }
 
 StrataAudioProcessor::~StrataAudioProcessor()
@@ -267,6 +352,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout StrataAudioProcessor::create
         juce::StringArray { "Minimum Phase", "Linear Phase", "Dynamic Phase" }, 0));
     layout.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID("msEncode", 1), "M/S Encode", false));
+    layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID("analyserPost", 1), "Analyser Post", true));
+    layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID("bypass", 1), "Bypass", false));
+    layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID("gainMatchBypass", 1), "Gain Match Bypass", true));
+    layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID("linearPhaseResolution", 1), "Linear Phase Resolution",
+        juce::StringArray { "1025 taps", "2049 taps", "4097 taps" }, 1));
 
     auto bandFrequencyRange = juce::NormalisableRange<float>(20.0f, 20000.0f);
     bandFrequencyRange.setSkewForCentre(1000.0f);
@@ -347,10 +441,484 @@ juce::AudioProcessorValueTreeState::ParameterLayout StrataAudioProcessor::create
         layout.push_back(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID(prefix + "Routing", 1), name + " Routing",
             juce::StringArray { "Stereo", "Mid", "Side", "Left", "Right" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "Direction", 1), name + " Direction",
+            juce::StringArray { "Downward", "Upward" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "Sidechain", 1), name + " Sidechain",
+            juce::StringArray { "Internal", "External" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID(prefix + "Audition", 1), name + " Audition", false));
+        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID(prefix + "Mute", 1), name + " Mute", false));
+        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID(prefix + "Solo", 1), name + " Solo", false));
+        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID(prefix + "Bypass", 1), name + " Bypass", false));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "OutputGain", 1), name + " Output Gain", gainRange, 0.0f, gainAttributes));
+        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID(prefix + "Limiter", 1), name + " Limiter", false));
+        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID(prefix + "SaturationEnabled", 1), name + " Saturation Enabled", false));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "SaturationModel", 1), name + " Saturation Model",
+            juce::StringArray { "Clean", "Tube", "Tape" }, 0));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "SaturationDrive", 1), name + " Saturation Drive",
+            juce::NormalisableRange<float>(0.0f, 24.0f, 0.1f), 0.0f, gainAttributes));
+        layout.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID(prefix + "SaturationMix", 1), name + " Saturation Mix",
+            juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f,
+            juce::AudioParameterFloatAttributes().withLabel("%")));
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID(prefix + "SaturationOversampling", 1), name + " Saturation Oversampling",
+            juce::StringArray { "2x", "4x", "8x" }, 0));
     }
 
     return { layout.begin(), layout.end() };
 }
+
+void StrataAudioProcessor::setParameterValueForFactory(const char* parameterId, float value)
+{
+    if (auto* parameter = parameters.getParameter(parameterId))
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+}
+
+std::vector<strata::FactoryPresetDefinition> StrataAudioProcessor::createFactoryPresetDefinitions()
+{
+    std::vector<strata::FactoryPresetDefinition> definitions;
+    const auto defaultState = parameters.copyState();
+    definitions.push_back({ "Init", defaultState.createCopy() });
+
+    setParameterValueForFactory("band0Shape", 2.0f);
+    setParameterValueForFactory("band0Frequency", 3500.0f);
+    setParameterValueForFactory("band0Q", 0.8f);
+    setParameterValueForFactory("band0Gain", 2.2f);
+    definitions.push_back({ "Presence Lift", parameters.copyState() });
+
+    parameters.replaceState(defaultState.createCopy());
+    setParameterValueForFactory("band0Type", 1.0f);
+    setParameterValueForFactory("band0LowFrequency", 70.0f);
+    setParameterValueForFactory("band0HighFrequency", 240.0f);
+    setParameterValueForFactory("band0DynamicsMode", 2.0f);
+    setParameterValueForFactory("band0Threshold", -18.0f);
+    setParameterValueForFactory("band0Ratio", 2.0f);
+    setParameterValueForFactory("band0Attack", 8.0f);
+    setParameterValueForFactory("band0Release", 140.0f);
+    definitions.push_back({ "Low Control", parameters.copyState() });
+
+    parameters.replaceState(defaultState.createCopy());
+    return definitions;
+}
+
+void StrataAudioProcessor::resetCompareStates()
+{
+    const auto currentState = parameters.copyState();
+    compareStates[0] = currentState.createCopy();
+    compareStates[1] = currentState.createCopy();
+    activeCompareSlot = 0;
+}
+
+juce::ValueTree StrataAudioProcessor::copyParameterState()
+{
+    return parameters.copyState();
+}
+
+void StrataAudioProcessor::refreshCachedBandBits() noexcept
+{
+    for (int index = 0; index < static_cast<int>(strata::BandModel::maxBands); ++index)
+        updateCachedBandBits(index);
+}
+
+bool StrataAudioProcessor::usesAnyDynamics() const noexcept
+{
+    for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
+    {
+        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto dynamicsEnabled = juce::roundToInt(bandDynamicsModeParameters[index]->load(std::memory_order_relaxed)) != 0;
+        const auto bypassed = bandBypassParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+
+        if (active && dynamicsEnabled && ! bypassed)
+            return true;
+    }
+
+    return false;
+}
+
+bool StrataAudioProcessor::usesAnySaturation() const noexcept
+{
+    for (std::size_t index = 0; index < saturationProcessors.size(); ++index)
+    {
+        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto enabled = bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto bypassed = bandBypassParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+
+        if (active && enabled && ! bypassed)
+            return true;
+    }
+
+    return false;
+}
+
+bool StrataAudioProcessor::usesLinearPhaseMode() const noexcept
+{
+    return juce::roundToInt(modeParameter->load(std::memory_order_relaxed)) == 1;
+}
+
+int StrataAudioProcessor::linearPhaseTapsFromParameter() const noexcept
+{
+    constexpr int tapCounts[] = { 1025, 2049, 4097 };
+    const auto index = juce::jlimit(0, 2, juce::roundToInt(linearPhaseResolutionParameter->load(std::memory_order_relaxed)));
+    return tapCounts[static_cast<std::size_t>(index)];
+}
+
+int StrataAudioProcessor::linearLatencySamplesForTaps(int numTaps) const noexcept
+{
+    return (numTaps - 1) / 2 + strata::linearphase::partitionSize;
+}
+
+int StrataAudioProcessor::latencySamplesForConfiguration(bool linearPhase, int taps) const noexcept
+{
+    return lookaheadLatencySamples + preparedSaturationLatencySamples
+           + (linearPhase ? linearLatencySamplesForTaps(taps) : 0);
+}
+
+void StrataAudioProcessor::commitModeTransition() noexcept
+{
+    currentProcessingMode = pendingProcessingMode;
+    currentLinearPhaseTaps = pendingLinearPhaseTaps;
+    setLatencySamples(latencySamplesForConfiguration(currentProcessingMode == 1, currentLinearPhaseTaps));
+    modeTransitionCommitted = true;
+}
+
+void StrataAudioProcessor::refreshLatencyConfiguration()
+{
+    const auto rate = preparedSampleRate > 0.0 ? preparedSampleRate : getSampleRate();
+
+    if (rate <= 0.0)
+        return;
+
+    maximumDynamicsLookaheadSamples = static_cast<int>(std::lround(rate * 0.02));
+    lookaheadLatencySamples = usesAnyDynamics() ? maximumDynamicsLookaheadSamples : 0;
+    preparedSaturationLatencySamples = usesAnySaturation() ? strata::BandSaturationProcessor::maximumLatencySamples : 0;
+
+    if (modeTransitionPosition < 0)
+        setLatencySamples(latencySamplesForConfiguration(currentProcessingMode == 1, currentLinearPhaseTaps));
+}
+
+void StrataAudioProcessor::applyValueTreeState(const juce::ValueTree& state)
+{
+    if (! state.isValid() || ! state.hasType(parameters.state.getType()))
+        return;
+
+    parameters.replaceState(state.createCopy());
+    refreshCachedBandBits();
+    refreshLatencyConfiguration();
+}
+
+void StrataAudioProcessor::beginUndoCapture()
+{
+    if (undoGestureDepth == 0)
+        undoGestureStartState = parameters.copyState();
+
+    ++undoGestureDepth;
+}
+
+void StrataAudioProcessor::endUndoCapture(const juce::String& transactionName)
+{
+    if (undoGestureDepth <= 0)
+        return;
+
+    --undoGestureDepth;
+
+    if (undoGestureDepth != 0)
+        return;
+
+    const auto afterState = parameters.copyState();
+
+    if (undoGestureStartState.isValid() && ! undoGestureStartState.isEquivalentTo(afterState))
+    {
+        undoManager.beginNewTransaction(transactionName);
+        undoManager.perform(new StateSnapshotUndoableAction(*this,
+                                                            undoGestureStartState.createCopy(),
+                                                            afterState.createCopy()),
+                            transactionName);
+    }
+
+    undoGestureStartState = {};
+    refreshLatencyConfiguration();
+}
+
+void StrataAudioProcessor::setGlobalParameterValue(const char* parameterId, float value)
+{
+    if (auto* parameter = parameters.getParameter(parameterId))
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+}
+
+void StrataAudioProcessor::setGlobalParameterNormalised(const char* parameterId, float value)
+{
+    if (auto* parameter = parameters.getParameter(parameterId))
+        parameter->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, value));
+}
+
+void StrataAudioProcessor::setInputGainDb(float value)
+{
+    performUndoableEdit("Input gain", [this, value] { setGlobalParameterValue("inputGain", value); });
+}
+
+void StrataAudioProcessor::setOutputGainDb(float value)
+{
+    performUndoableEdit("Output gain", [this, value] { setGlobalParameterValue("outputGain", value); });
+}
+
+void StrataAudioProcessor::setDryWetPercent(float value)
+{
+    performUndoableEdit("Dry/wet", [this, value] { setGlobalParameterValue("dryWet", value); });
+}
+
+void StrataAudioProcessor::setProcessingMode(int modeIndex)
+{
+    performUndoableEdit("Processing mode", [this, modeIndex]
+    {
+        setGlobalParameterValue("mode", static_cast<float>(juce::jlimit(0, 2, modeIndex)));
+    });
+}
+
+void StrataAudioProcessor::setLinearPhaseResolution(int resolutionIndex)
+{
+    performUndoableEdit("Linear phase resolution", [this, resolutionIndex]
+    {
+        setGlobalParameterValue("linearPhaseResolution", static_cast<float>(juce::jlimit(0, 2, resolutionIndex)));
+    });
+}
+
+void StrataAudioProcessor::setMidSideEncode(bool enabled)
+{
+    performUndoableEdit("L/R or M/S domain", [this, enabled]
+    {
+        setGlobalParameterNormalised("msEncode", enabled ? 1.0f : 0.0f);
+    });
+}
+
+void StrataAudioProcessor::setAnalyserPost(bool enabled)
+{
+    performUndoableEdit("Analyser pre/post", [this, enabled]
+    {
+        setGlobalParameterNormalised("analyserPost", enabled ? 1.0f : 0.0f);
+    });
+}
+
+void StrataAudioProcessor::setBypassed(bool enabled)
+{
+    performUndoableEdit("Bypass", [this, enabled]
+    {
+        setGlobalParameterNormalised("bypass", enabled ? 1.0f : 0.0f);
+    });
+}
+
+void StrataAudioProcessor::setGainMatchBypass(bool enabled)
+{
+    performUndoableEdit("Gain matched bypass", [this, enabled]
+    {
+        setGlobalParameterNormalised("gainMatchBypass", enabled ? 1.0f : 0.0f);
+    });
+}
+
+void StrataAudioProcessor::beginGlobalGesture()
+{
+    beginUndoCapture();
+}
+
+void StrataAudioProcessor::endGlobalGesture()
+{
+    endUndoCapture("Global control");
+}
+
+float StrataAudioProcessor::getInputGainDb() const
+{
+    return inputGainParameter->load(std::memory_order_relaxed);
+}
+
+float StrataAudioProcessor::getOutputGainDb() const
+{
+    return outputGainParameter->load(std::memory_order_relaxed);
+}
+
+float StrataAudioProcessor::getDryWetPercent() const
+{
+    return dryWetParameter->load(std::memory_order_relaxed);
+}
+
+int StrataAudioProcessor::getProcessingMode() const
+{
+    return juce::roundToInt(modeParameter->load(std::memory_order_relaxed));
+}
+
+int StrataAudioProcessor::getLinearPhaseResolution() const
+{
+    return juce::roundToInt(linearPhaseResolutionParameter->load(std::memory_order_relaxed));
+}
+
+bool StrataAudioProcessor::isMidSideEncodeEnabled() const
+{
+    return msEncodeParameter->load(std::memory_order_relaxed) >= 0.5f;
+}
+
+bool StrataAudioProcessor::isAnalyserPostEnabled() const
+{
+    return analyserPostParameter->load(std::memory_order_relaxed) >= 0.5f;
+}
+
+bool StrataAudioProcessor::isBypassed() const
+{
+    return bypassParameter->load(std::memory_order_relaxed) >= 0.5f;
+}
+
+bool StrataAudioProcessor::isGainMatchBypassEnabled() const
+{
+    return gainMatchBypassParameter->load(std::memory_order_relaxed) >= 0.5f;
+}
+
+double StrataAudioProcessor::getCpuLoadPercentage() const
+{
+    return static_cast<double>(cpuLoadPercentage.load(std::memory_order_relaxed));
+}
+
+int StrataAudioProcessor::getLatencySampleCount() const
+{
+    return getLatencySamples();
+}
+
+double StrataAudioProcessor::getSampleRateForReadouts() const
+{
+    return preparedSampleRate > 0.0 ? preparedSampleRate : getSampleRate();
+}
+
+int StrataAudioProcessor::getOversamplingFactor() const
+{
+    auto factor = 1;
+
+    for (std::size_t index = 0; index < bandSaturationEnabledParameters.size(); ++index)
+        if (bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f
+            && bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f)
+            factor = juce::jmax(factor, saturationFactorFromParameter(
+                bandSaturationOversamplingParameters[index]->load(std::memory_order_relaxed)));
+
+    return factor;
+}
+
+juce::String StrataAudioProcessor::getProcessingModeStatus() const
+{
+    switch (getProcessingMode())
+    {
+        case 0: return "Minimum Phase";
+        case 1: return "Linear Phase";
+        case 2: return "Dynamic Phase unavailable";
+        default: return "Minimum Phase";
+    }
+}
+
+int StrataAudioProcessor::getPlaybackLatencySampleCount() const
+{
+    return getLatencySamples();
+}
+
+bool StrataAudioProcessor::supportsModeSwitching() const
+{
+    return true;
+}
+
+bool StrataAudioProcessor::supportsDynamicProcessing() const
+{
+    return true;
+}
+
+bool StrataAudioProcessor::undo()
+{
+    return undoManager.undo();
+}
+
+bool StrataAudioProcessor::redo()
+{
+    return undoManager.redo();
+}
+
+bool StrataAudioProcessor::canUndo() const
+{
+    return undoManager.canUndo();
+}
+
+bool StrataAudioProcessor::canRedo() const
+{
+    return undoManager.canRedo();
+}
+
+juce::String StrataAudioProcessor::getUndoDescription() const
+{
+    return undoManager.getUndoDescription();
+}
+
+juce::String StrataAudioProcessor::getRedoDescription() const
+{
+    return undoManager.getRedoDescription();
+}
+
+void StrataAudioProcessor::toggleAB()
+{
+    compareStates[static_cast<std::size_t>(activeCompareSlot)] = parameters.copyState();
+    activeCompareSlot = 1 - activeCompareSlot;
+    applyValueTreeState(compareStates[static_cast<std::size_t>(activeCompareSlot)]);
+    undoManager.clearUndoHistory();
+    currentPresetName = {};
+}
+
+int StrataAudioProcessor::getActiveCompareSlot() const
+{
+    return activeCompareSlot;
+}
+
+void StrataAudioProcessor::scanPresets()
+{
+    presetManager.scanPresets();
+}
+
+const std::vector<strata::PresetInfo>& StrataAudioProcessor::getPresetList() const
+{
+    return presetManager.getPresets();
+}
+
+juce::Result StrataAudioProcessor::loadPreset(const juce::File& file)
+{
+    juce::ValueTree state;
+    juce::String presetName;
+    const auto result = presetManager.loadPreset(file, state, &presetName);
+
+    if (result.failed())
+        return result;
+
+    applyValueTreeState(state);
+    undoManager.clearUndoHistory();
+    resetCompareStates();
+    currentPresetName = presetName;
+    return juce::Result::ok();
+}
+
+juce::Result StrataAudioProcessor::saveUserPreset(const juce::String& name)
+{
+    const auto result = presetManager.saveUserPreset(parameters.copyState(), name);
+
+    if (result.wasOk())
+        currentPresetName = strata::PresetManager::sanitisePresetName(name);
+
+    return result;
+}
+
+juce::String StrataAudioProcessor::getCurrentPresetName() const
+{
+    return currentPresetName;
+}
+
 
 const juce::String StrataAudioProcessor::getName() const
 {
@@ -402,57 +970,85 @@ void StrataAudioProcessor::changeProgramName(int, const juce::String&)
 
 void StrataAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    preparedSampleRate = sampleRate;
+    millisecondsPerSample = 1000.0 / sampleRate;
+    levelSmoothingAmount = static_cast<float>(juce::jlimit(0.01, 1.0, samplesPerBlock / sampleRate * 10.0));
     inputGainSmoothed.reset(sampleRate, smoothingSeconds);
     outputGainSmoothed.reset(sampleRate, smoothingSeconds);
     wetSmoothed.reset(sampleRate, smoothingSeconds);
+    bypassMixSmoothed.reset(sampleRate, smoothingSeconds);
+    bypassCompensationSmoothed.reset(sampleRate, smoothingSeconds);
 
-    inputGainSmoothed.setCurrentAndTargetValue(
-        juce::Decibels::decibelsToGain(inputGainParameter->load()));
-    outputGainSmoothed.setCurrentAndTargetValue(
-        juce::Decibels::decibelsToGain(outputGainParameter->load()));
+    inputGainSmoothed.setCurrentAndTargetValue(juce::Decibels::decibelsToGain(inputGainParameter->load()));
+    outputGainSmoothed.setCurrentAndTargetValue(juce::Decibels::decibelsToGain(outputGainParameter->load()));
     wetSmoothed.setCurrentAndTargetValue(dryWetParameter->load() / 100.0f);
+    bypassMixSmoothed.setCurrentAndTargetValue(bypassParameter->load(std::memory_order_relaxed) >= 0.5f ? 1.0f : 0.0f);
+    bypassCompensationSmoothed.setCurrentAndTargetValue(1.0f);
     bands.prepare(sampleRate, samplesPerBlock);
     spectrumAnalyser.prepare(sampleRate);
-    for (std::size_t index = 0; index < staticEqBands.size(); ++index)
+
+    for (std::size_t index = 0; index < pointDynamicsBands.size(); ++index)
     {
-        staticEqBands[index].prepare(sampleRate, smoothingSeconds);
-        staticEqBands[index].setCurrentAndTargetValues(shapeFromParameter(bandShapeParameters[index]->load()),
-                                                       bandFrequencyParameters[index]->load(),
-                                                       bandQParameters[index]->load(),
-                                                       bandGainParameters[index]->load(),
-                                                       slopeFromParameter(bandSlopeParameters[index]->load()));
+        pointDynamicsBands[index].prepare(sampleRate, smoothingSeconds);
+        pointDynamicsBands[index].setCurrentAndTargetSettings(pointSettingsForBand(static_cast<int>(index)));
+        regionDynamicsBands[index].prepare(sampleRate, smoothingSeconds);
+        regionDynamicsBands[index].reset();
+        auto& saturation = saturationProcessors[index];
+        saturation.prepare(sampleRate, samplesPerBlock);
+        saturation.setTargetParameters(saturationModelFromParameter(bandSaturationModelParameters[index]->load(std::memory_order_relaxed)),
+                                       bandSaturationDriveParameters[index]->load(std::memory_order_relaxed),
+                                       bandSaturationMixParameters[index]->load(std::memory_order_relaxed),
+                                       saturationFactorFromParameter(bandSaturationOversamplingParameters[index]->load(std::memory_order_relaxed)),
+                                       bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f);
+        saturation.snapToTargets();
+        saturation.reset();
     }
 
-    dryBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
-    regionInputBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
-    detectorInputBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
-    untouchedBuffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+    const auto processingChannels = juce::jmax(1, juce::jmin(2, getTotalNumOutputChannels()));
+    inputBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    dryBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    regionInputBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    detectorInputBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    untouchedBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    regionSourceBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    pointDetectorBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    auditionBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    sidechainInputBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    linearInputBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    pointWorkBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    pointReferenceBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    saturationProcessedBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
+    saturationReferenceBuffer.setSize(processingChannels, samplesPerBlock, false, false, true);
 
     for (auto& buffer : regionBandBuffers)
-        buffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+        buffer.setSize(processingChannels, samplesPerBlock, false, false, true);
 
     for (auto& buffer : regionDetectorBuffers)
-        buffer.setSize(juce::jmax(1, getTotalNumOutputChannels()), samplesPerBlock, false, false, true);
+        buffer.setSize(processingChannels, samplesPerBlock, false, false, true);
 
-    auto usesRegionDynamics = false;
+    maximumDynamicsLookaheadSamples = static_cast<int>(std::lround(sampleRate * 0.02));
+    currentProcessingMode = usesLinearPhaseMode() ? 1 : 0;
+    pendingProcessingMode = currentProcessingMode;
+    currentLinearPhaseTaps = linearPhaseTapsFromParameter();
+    pendingLinearPhaseTaps = currentLinearPhaseTaps;
+    modeTransitionPosition = -1;
+    modeTransitionCommitted = true;
+    modeCrossfadeSamples = juce::jmin(samplesPerBlock, juce::jmax(32, static_cast<int>(std::lround(sampleRate * 0.005))));
+    lookaheadLatencySamples = 0;
+    preparedSaturationLatencySamples = 0;
+    refreshLatencyConfiguration();
 
-    for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
-    {
-        const auto active = bandActiveParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
-        const auto isRegion = juce::roundToInt(bandTypeParameters[index]->load(std::memory_order_relaxed)) == 1;
-        const auto fullDynamics = juce::roundToInt(bandDynamicsModeParameters[index]->load(std::memory_order_relaxed)) == 2;
-        usesRegionDynamics = usesRegionDynamics || (active && isRegion && fullDynamics);
-    }
-
-    const auto maximumLookaheadSamples = static_cast<int>(std::lround(sampleRate * 0.02));
-    setLatencySamples(usesRegionDynamics ? maximumLookaheadSamples : 0);
-    lookaheadDelayLine.prepare(juce::jmax(1, getTotalNumOutputChannels()), maximumLookaheadSamples, samplesPerBlock);
-
-    for (auto& band : regionDynamicsBands)
-    {
-        band.prepare(sampleRate, smoothingSeconds);
-        band.reset();
-    }
+    const auto maximumLatencySamples = maximumDynamicsLookaheadSamples
+                                       + linearLatencySamplesForTaps(strata::linearphase::maximumTaps)
+                                       + strata::BandSaturationProcessor::maximumLatencySamples;
+    lookaheadDelayLine.prepare(processingChannels, maximumLatencySamples, samplesPerBlock);
+    sidechainDelayLine.prepare(processingChannels, maximumLatencySamples, samplesPerBlock);
+    bypassDelayLine.prepare(processingChannels, maximumLatencySamples, samplesPerBlock);
+    inputLevelMeanSquare = 0.0f;
+    outputLevelMeanSquare = 0.0f;
+    measuredBypassCompensation = 1.0f;
+    smoothedCpuLoad = 0.0;
+    cpuLoadPercentage.store(0.0f, std::memory_order_relaxed);
 }
 
 void StrataAudioProcessor::releaseResources()
@@ -465,7 +1061,15 @@ bool StrataAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
         && layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
         return false;
 
-    return layouts.getMainOutputChannelSet() == layouts.getMainInputChannelSet();
+    if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
+        return false;
+
+    if (layouts.getNumChannels(true, 1) > 0
+        && layouts.getChannelSet(true, 1) != juce::AudioChannelSet::mono()
+        && layouts.getChannelSet(true, 1) != juce::AudioChannelSet::stereo())
+        return false;
+
+    return true;
 }
 
 void StrataAudioProcessor::parameterValueChanged(int parameterIndex, float newValue)
@@ -552,11 +1156,62 @@ strata::RegionDynamicsSettings StrataAudioProcessor::regionSettingsForBand(int i
     settings.autoRelease = bandAutoReleaseParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
     settings.rangeDb = bandRangeParameters[slot]->load(std::memory_order_relaxed);
     settings.dynamicRangeDb = bandDynamicRangeParameters[slot]->load(std::memory_order_relaxed);
+    settings.outputGainDb = bandOutputGainParameters[slot]->load(std::memory_order_relaxed);
     settings.detectorMode = juce::roundToInt(bandDetectorParameters[slot]->load(std::memory_order_relaxed)) == 1
                             ? strata::DetectorMode::rms
                             : strata::DetectorMode::peak;
+    settings.direction = juce::roundToInt(bandDirectionParameters[slot]->load(std::memory_order_relaxed)) == 1
+                         ? strata::DynamicsDirection::upward
+                         : strata::DynamicsDirection::downward;
     settings.dynamicsMode = juce::roundToInt(bandDynamicsModeParameters[slot]->load(std::memory_order_relaxed));
     settings.dynamicsEnabled = settings.dynamicsMode != 0;
+    settings.bypassed = bandBypassParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.muted = bandMuteParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.soloed = bandSoloParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.audition = bandAuditionParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.externalSidechain = juce::roundToInt(bandSidechainParameters[slot]->load(std::memory_order_relaxed)) == 1;
+
+    if (bandLimiterParameters[slot]->load(std::memory_order_relaxed) >= 0.5f)
+        settings.ratio = std::numeric_limits<float>::infinity();
+
+    settings.linearPhaseTaps = currentLinearPhaseTaps > 0 ? currentLinearPhaseTaps : 2049;
+    return settings;
+}
+
+strata::PointDynamicsSettings StrataAudioProcessor::pointSettingsForBand(int index) const noexcept
+{
+    const auto slot = static_cast<std::size_t>(index);
+    strata::PointDynamicsSettings settings;
+    settings.shape = shapeFromParameter(bandShapeParameters[slot]->load(std::memory_order_relaxed));
+    settings.frequencyHz = bandFrequencyParameters[slot]->load(std::memory_order_relaxed);
+    settings.q = bandQParameters[slot]->load(std::memory_order_relaxed);
+    settings.slopeDbPerOctave = slopeFromParameter(bandSlopeParameters[slot]->load(std::memory_order_relaxed));
+    settings.staticGainDb = bandGainParameters[slot]->load(std::memory_order_relaxed);
+    settings.dynamicRangeDb = bandDynamicRangeParameters[slot]->load(std::memory_order_relaxed);
+    settings.thresholdDb = bandThresholdParameters[slot]->load(std::memory_order_relaxed);
+    settings.ratio = bandRatioParameters[slot]->load(std::memory_order_relaxed);
+    settings.kneeDb = bandKneeParameters[slot]->load(std::memory_order_relaxed);
+    settings.attackMs = bandAttackParameters[slot]->load(std::memory_order_relaxed);
+    settings.releaseMs = bandReleaseParameters[slot]->load(std::memory_order_relaxed);
+    settings.autoRelease = bandAutoReleaseParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.rangeDb = bandRangeParameters[slot]->load(std::memory_order_relaxed);
+    settings.outputGainDb = bandOutputGainParameters[slot]->load(std::memory_order_relaxed);
+    settings.detectorMode = juce::roundToInt(bandDetectorParameters[slot]->load(std::memory_order_relaxed)) == 1
+                            ? strata::DetectorMode::rms
+                            : strata::DetectorMode::peak;
+    settings.direction = juce::roundToInt(bandDirectionParameters[slot]->load(std::memory_order_relaxed)) == 1
+                         ? strata::DynamicsDirection::upward
+                         : strata::DynamicsDirection::downward;
+    settings.dynamicsMode = juce::roundToInt(bandDynamicsModeParameters[slot]->load(std::memory_order_relaxed));
+    settings.bypassed = bandBypassParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.muted = bandMuteParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.soloed = bandSoloParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.audition = bandAuditionParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    settings.externalSidechain = juce::roundToInt(bandSidechainParameters[slot]->load(std::memory_order_relaxed)) == 1;
+
+    if (bandLimiterParameters[slot]->load(std::memory_order_relaxed) >= 0.5f)
+        settings.ratio = std::numeric_limits<float>::infinity();
+
     return settings;
 }
 
@@ -566,63 +1221,147 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     strata::BandModel::AudioCallbackScope audioCallbackScope(bands);
     bands.publishActiveBandMask();
 
-    const auto totalNumInputChannels = getTotalNumInputChannels();
-    const auto totalNumOutputChannels = getTotalNumOutputChannels();
+    auto mainBuffer = getBusBuffer(buffer, true, 0);
+    const auto numSamples = mainBuffer.getNumSamples();
+    const auto numChannels = juce::jmin(mainBuffer.getNumChannels(), regionInputBuffer.getNumChannels());
 
-    for (auto channel = totalNumInputChannels; channel < totalNumOutputChannels; ++channel)
-        buffer.clear(channel, 0, buffer.getNumSamples());
+    for (int channel = 0; channel < numChannels; ++channel)
+        inputBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, numSamples);
+
+    bypassDelayLine.writeBlock(inputBuffer);
+
+    const auto startTime = juce::Time::getHighResolutionTicks();
+
+    if (analyserPostParameter->load(std::memory_order_relaxed) < 0.5f)
+        spectrumAnalyser.pushSamples(mainBuffer);
 
     const auto inputGain = juce::Decibels::decibelsToGain(inputGainParameter->load());
     const auto outputGain = juce::Decibels::decibelsToGain(outputGainParameter->load());
     const auto wet = dryWetParameter->load() / 100.0f;
-    const auto modeIndex = static_cast<int>(modeParameter->load());
     const auto msEncode = msEncodeParameter->load() >= 0.5f;
 
     inputGainSmoothed.setTargetValue(inputGain);
     outputGainSmoothed.setTargetValue(outputGain);
     wetSmoothed.setTargetValue(wet);
+    bypassMixSmoothed.setTargetValue(bypassParameter->load(std::memory_order_relaxed) >= 0.5f ? 1.0f : 0.0f);
 
     const bool inputGainActive = ! isSettledAt(inputGainSmoothed, 1.0f);
     const bool outputGainActive = ! isSettledAt(outputGainSmoothed, 1.0f);
     const bool wetActive = ! isSettledAt(wetSmoothed, 1.0f);
-    const bool midSideActive = msEncode && buffer.getNumChannels() >= 2;
+    const bool midSideActive = msEncode && mainBuffer.getNumChannels() >= 2;
 
-    juce::ignoreUnused(modeIndex);
+    const auto targetProcessingMode = usesLinearPhaseMode() ? 1 : 0;
+    const auto targetLinearPhaseTaps = linearPhaseTapsFromParameter();
 
-    if (inputGainActive)
-        applySmoothedGain(buffer, inputGainSmoothed);
-
-    const auto latencySamples = getLatencySamples();
-
-    if (latencySamples > 0)
+    if (targetProcessingMode != pendingProcessingMode || targetLinearPhaseTaps != pendingLinearPhaseTaps)
     {
-        lookaheadDelayLine.writeBlock(buffer);
-        lookaheadDelayLine.readBlock(latencySamples, buffer, buffer.getNumSamples());
+        pendingProcessingMode = targetProcessingMode;
+        pendingLinearPhaseTaps = targetLinearPhaseTaps;
+
+        if (modeTransitionPosition < 0)
+        {
+            modeTransitionPosition = 0;
+            modeTransitionCommitted = false;
+        }
+    }
+    else if (modeTransitionPosition < 0
+             && (pendingProcessingMode != currentProcessingMode || pendingLinearPhaseTaps != currentLinearPhaseTaps))
+    {
+        modeTransitionPosition = 0;
+        modeTransitionCommitted = false;
     }
 
-    if (wetActive)
-    {
-        const auto numChannels = juce::jmin(buffer.getNumChannels(), dryBuffer.getNumChannels());
-        const auto numSamples = juce::jmin(buffer.getNumSamples(), dryBuffer.getNumSamples());
-
-        for (int channel = 0; channel < numChannels; ++channel)
-            dryBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
-    }
-
-    if (midSideActive)
-        encodeMidSide(buffer);
+    const auto linearPhaseActive = currentProcessingMode == 1;
+    const auto linearLatencySamples = linearPhaseActive ? linearLatencySamplesForTaps(currentLinearPhaseTaps) : 0;
+    const auto saturationLatencySamples = preparedSaturationLatencySamples;
+    const auto totalLatencySamples = getLatencySamples();
 
     const auto activeBandBits = cachedActiveBandBits.load(std::memory_order_relaxed);
     const auto regionBandBits = cachedRegionBandBits.load(std::memory_order_relaxed);
-    auto staticProcessingBits = cachedStaticParameterBits.load(std::memory_order_relaxed) | staticTailBits;
+    auto externalSidechainRequested = false;
+    auto regionSoloActive = false;
+    auto pointSoloActive = false;
+    auto auditionActive = false;
+
+    for (std::size_t index = 0; index < pointDynamicsBands.size(); ++index)
+    {
+        const auto bit = static_cast<std::uint32_t>(1) << index;
+
+        if ((activeBandBits & bit) == 0)
+            continue;
+
+        const auto dynamicsEnabled = juce::roundToInt(bandDynamicsModeParameters[index]->load(std::memory_order_relaxed)) != 0;
+        const auto bypassed = bandBypassParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto soloed = bandSoloParameters[index]->load(std::memory_order_relaxed) >= 0.5f;
+        const auto isRegion = (regionBandBits & bit) != 0;
+
+        externalSidechainRequested = externalSidechainRequested
+                                     || (dynamicsEnabled && ! bypassed
+                                         && juce::roundToInt(bandSidechainParameters[index]->load(std::memory_order_relaxed)) == 1);
+        auditionActive = auditionActive || (dynamicsEnabled && ! bypassed
+                                            && bandAuditionParameters[index]->load(std::memory_order_relaxed) >= 0.5f);
+
+        if (soloed && ! bypassed)
+        {
+            regionSoloActive = regionSoloActive || isRegion;
+            pointSoloActive = pointSoloActive || ! isRegion;
+        }
+    }
+
+    const auto soloActive = regionSoloActive || pointSoloActive;
+    const auto* sidechainBus = getBus(true, 1);
+    const auto externalSidechainAvailable = sidechainBus != nullptr
+                                            && sidechainBus->isEnabled()
+                                            && getChannelCountOfBus(true, 1) > 0;
+
+    if (externalSidechainRequested && externalSidechainAvailable)
+    {
+        auto sidechainBuffer = getBusBuffer(buffer, true, 1);
+        const auto sidechainChannels = sidechainBuffer.getNumChannels();
+
+        for (int channel = 0; channel < numChannels; ++channel)
+        {
+            const auto sourceChannel = juce::jmin(channel, sidechainChannels - 1);
+            sidechainInputBuffer.copyFrom(channel, 0, sidechainBuffer, sourceChannel, 0, numSamples);
+        }
+
+        sidechainDelayLine.writeBlock(sidechainInputBuffer);
+    }
+
+    if (inputGainActive)
+        applySmoothedGain(mainBuffer, inputGainSmoothed);
+
+    lookaheadDelayLine.writeBlock(mainBuffer);
+
+    if (totalLatencySamples > 0)
+        lookaheadDelayLine.readBlock(totalLatencySamples, mainBuffer, numSamples);
+
+    if (wetActive)
+    {
+        const auto dryChannels = juce::jmin(mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
+        const auto drySamples = juce::jmin(numSamples, dryBuffer.getNumSamples());
+
+        for (int channel = 0; channel < dryChannels; ++channel)
+            dryBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, drySamples);
+    }
+
+    if (midSideActive)
+        encodeMidSide(mainBuffer, numSamples);
+
+    for (int channel = 0; channel < numChannels; ++channel)
+        regionSourceBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, numSamples);
+
+    if (auditionActive)
+        auditionBuffer.clear(0, 0, numSamples);
+
+    if (soloActive)
+        for (int channel = 0; channel < numChannels; ++channel)
+            mainBuffer.clear(channel, 0, numSamples);
 
     const auto hasActiveRegion = (activeBandBits & regionBandBits) != 0;
 
     if (hasActiveRegion)
     {
-        const auto numChannels = juce::jmin(buffer.getNumChannels(), regionInputBuffer.getNumChannels());
-        const auto numSamples = juce::jmin(buffer.getNumSamples(), regionInputBuffer.getNumSamples());
-
         for (std::size_t index = 0; index < regionDynamicsBands.size(); ++index)
         {
             const auto bit = static_cast<std::uint32_t>(1) << index;
@@ -633,21 +1372,52 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             auto& regionBand = regionDynamicsBands[index];
             auto& regionBuffer = regionBandBuffers[index];
             auto& detectorBuffer = regionDetectorBuffers[index];
-            regionBand.setSettings(regionSettingsForBand(static_cast<int>(index)));
+            const auto settings = regionSettingsForBand(static_cast<int>(index));
+
+            if (settings.bypassed)
+                continue;
+
+            const auto audibleSolo = soloActive && settings.soloed;
+
+            if (soloActive && ! audibleSolo)
+                continue;
+
+            auto& saturation = saturationProcessors[index];
+            saturation.setTargetParameters(saturationModelFromParameter(bandSaturationModelParameters[index]->load(std::memory_order_relaxed)),
+                                           bandSaturationDriveParameters[index]->load(std::memory_order_relaxed),
+                                           bandSaturationMixParameters[index]->load(std::memory_order_relaxed),
+                                           saturationFactorFromParameter(bandSaturationOversamplingParameters[index]->load(std::memory_order_relaxed)),
+                                           bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f);
+            const auto saturationActive = saturation.requiresProcessing();
+            const auto extractionDelaySamples = lookaheadLatencySamples + (saturationActive ? 0 : saturationLatencySamples);
+
+            lookaheadDelayLine.readBlock(extractionDelaySamples, regionInputBuffer, numSamples);
+
+            if (midSideActive)
+                encodeMidSide(regionInputBuffer, numSamples);
+
+            regionBand.setSettings(settings);
             const auto routing = routingFromParameter(bandRoutingParameters[index]->load(std::memory_order_relaxed));
-
-            for (int channel = 0; channel < numChannels; ++channel)
-                regionInputBuffer.copyFrom(channel, 0, buffer, channel, 0, numSamples);
-
             transformToRoutingDomain(regionInputBuffer, routing, midSideActive, numSamples);
             clearUnroutedChannel(regionInputBuffer, routing, numSamples);
 
             const auto lookaheadMs = lookaheadMsFromParameter(bandLookaheadParameters[index]->load(std::memory_order_relaxed));
             const auto lookaheadSamples = static_cast<int>(std::lround(getSampleRate() * lookaheadMs / 1000.0f));
-            const auto detectorDelaySamples = latencySamples - std::min(lookaheadSamples, latencySamples);
-            const auto useAdvancedDetector = latencySamples > 0 && detectorDelaySamples < latencySamples;
+            const auto detectorDelaySamples = extractionDelaySamples - std::min(lookaheadSamples, extractionDelaySamples);
+            const auto useAdvancedDetector = extractionDelaySamples > 0 && detectorDelaySamples < extractionDelaySamples;
+            const auto useExternalSidechain = settings.externalSidechain && externalSidechainAvailable;
 
-            if (useAdvancedDetector)
+            if (useExternalSidechain)
+            {
+                sidechainDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
+
+                if (midSideActive)
+                    encodeMidSide(detectorInputBuffer, numSamples);
+
+                transformToRoutingDomain(detectorInputBuffer, routing, midSideActive, numSamples);
+                clearUnroutedChannel(detectorInputBuffer, routing, numSamples);
+            }
+            else if (useAdvancedDetector)
             {
                 lookaheadDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
 
@@ -658,30 +1428,94 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 clearUnroutedChannel(detectorInputBuffer, routing, numSamples);
             }
 
-            const auto& detectorInput = useAdvancedDetector ? detectorInputBuffer : regionInputBuffer;
+            const auto& detectorInput = useExternalSidechain || useAdvancedDetector ? detectorInputBuffer : regionInputBuffer;
             regionBand.extractBlock(regionInputBuffer, regionBuffer,
                                     detectorInput, detectorBuffer,
-                                    numSamples);
+                                    numSamples, linearPhaseActive);
 
             for (int channel = 0; channel < numChannels; ++channel)
                 untouchedBuffer.copyFrom(channel, 0, regionBuffer, channel, 0, numSamples);
 
-            regionBand.processBlock(detectorBuffer, regionBuffer, numSamples);
+            const auto effectivelyMuted = settings.muted && ! audibleSolo;
 
-            for (int channel = 0; channel < numChannels; ++channel)
+            if (! effectivelyMuted)
+                regionBand.processBlock(detectorBuffer, regionBuffer, numSamples);
+
+            if (settings.audition)
             {
-                auto* processed = regionBuffer.getWritePointer(channel);
-                const auto* unprocessed = untouchedBuffer.getReadPointer(channel);
+                transformFromRoutingDomain(detectorBuffer, routing, midSideActive, numSamples);
 
-                for (int sample = 0; sample < numSamples; ++sample)
-                    processed[sample] -= unprocessed[sample];
+                for (int channel = 0; channel < numChannels; ++channel)
+                {
+                    auto* audition = auditionBuffer.getWritePointer(channel);
+                    const auto* detector = detectorBuffer.getReadPointer(channel);
+
+                    for (int sample = 0; sample < numSamples; ++sample)
+                        audition[sample] += detector[sample];
+                }
+            }
+
+            if (audibleSolo)
+            {
+                transformFromRoutingDomain(regionBuffer, routing, midSideActive, numSamples);
+
+                for (int channel = 0; channel < numChannels; ++channel)
+                {
+                    auto* output = mainBuffer.getWritePointer(channel);
+                    const auto* processed = regionBuffer.getReadPointer(channel);
+
+                    for (int sample = 0; sample < numSamples; ++sample)
+                        output[sample] += processed[sample];
+                }
+
+                continue;
+            }
+
+            if (saturationActive)
+            {
+                saturation.processBlock(regionBuffer, untouchedBuffer,
+                                        saturationProcessedBuffer, saturationReferenceBuffer,
+                                        numSamples);
+
+                for (int channel = 0; channel < numChannels; ++channel)
+                {
+                    auto* processed = saturationProcessedBuffer.getWritePointer(channel);
+                    const auto* unprocessed = saturationReferenceBuffer.getReadPointer(channel);
+
+                    for (int sample = 0; sample < numSamples; ++sample)
+                    {
+                        if (effectivelyMuted)
+                            processed[sample] = -unprocessed[sample];
+                        else
+                            processed[sample] -= unprocessed[sample];
+                    }
+                }
+
+                for (int channel = 0; channel < numChannels; ++channel)
+                    regionBuffer.copyFrom(channel, 0, saturationProcessedBuffer, channel, 0, numSamples);
+            }
+            else
+            {
+                for (int channel = 0; channel < numChannels; ++channel)
+                {
+                    auto* processed = regionBuffer.getWritePointer(channel);
+                    const auto* unprocessed = untouchedBuffer.getReadPointer(channel);
+
+                    for (int sample = 0; sample < numSamples; ++sample)
+                    {
+                        if (effectivelyMuted)
+                            processed[sample] = -unprocessed[sample];
+                        else
+                            processed[sample] -= unprocessed[sample];
+                    }
+                }
             }
 
             transformFromRoutingDomain(regionBuffer, routing, midSideActive, numSamples);
 
             for (int channel = 0; channel < numChannels; ++channel)
             {
-                auto* output = buffer.getWritePointer(channel);
+                auto* output = mainBuffer.getWritePointer(channel);
                 const auto* delta = regionBuffer.getReadPointer(channel);
 
                 for (int sample = 0; sample < numSamples; ++sample)
@@ -691,65 +1525,177 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
-    for (std::size_t index = 0; index < staticEqBands.size() && staticProcessingBits != 0; ++index)
+    for (std::size_t index = 0; index < pointDynamicsBands.size(); ++index)
     {
         const auto bit = static_cast<std::uint32_t>(1) << index;
-
-        if ((staticProcessingBits & bit) == 0)
-        {
-            staticEqBands[index].processUnityBypass();
-            continue;
-        }
         const auto active = (activeBandBits & bit) != 0;
         const auto isRegion = (regionBandBits & bit) != 0;
 
-        if (isRegion || ! active)
+        if (isRegion)
+            continue;
+
+        auto& pointBand = pointDynamicsBands[index];
+        const auto settings = pointSettingsForBand(static_cast<int>(index));
+        const auto audibleSolo = soloActive && settings.soloed;
+        const auto effectivelyMuted = settings.muted && ! audibleSolo;
+        const auto suppressedBySolo = soloActive && ! audibleSolo;
+
+        if (! active || settings.bypassed || effectivelyMuted || suppressedBySolo)
         {
-            staticTailBits &= ~bit;
-            staticEqBands[index].processBlock(buffer, false);
+            pointBand.resetStates();
             continue;
         }
 
-        const auto gainDb = bandGainParameters[index]->load(std::memory_order_relaxed);
+        pointBand.setSettings(settings);
 
-        staticEqBands[index].setTargetValues(shapeFromParameter(bandShapeParameters[index]->load(std::memory_order_relaxed)),
-                                             bandFrequencyParameters[index]->load(std::memory_order_relaxed),
-                                             bandQParameters[index]->load(std::memory_order_relaxed),
-                                             gainDb,
-                                             slopeFromParameter(bandSlopeParameters[index]->load(std::memory_order_relaxed)));
+        auto& saturation = saturationProcessors[index];
+        saturation.setTargetParameters(saturationModelFromParameter(bandSaturationModelParameters[index]->load(std::memory_order_relaxed)),
+                                       bandSaturationDriveParameters[index]->load(std::memory_order_relaxed),
+                                       bandSaturationMixParameters[index]->load(std::memory_order_relaxed),
+                                       saturationFactorFromParameter(bandSaturationOversamplingParameters[index]->load(std::memory_order_relaxed)),
+                                       bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f);
+        const auto saturationActive = saturation.requiresProcessing();
 
-        if (staticEqBands[index].requiresProcessing())
-            staticTailBits |= bit;
+        if (! audibleSolo && ! saturationActive && ! pointBand.requiresProcessing())
+        {
+            pointBand.processUnityBypass();
+            continue;
+        }
+
+        auto* processingBuffer = &mainBuffer;
+
+        if (saturationActive)
+        {
+            const auto pointInputDelaySamples = lookaheadLatencySamples + linearLatencySamples;
+            lookaheadDelayLine.readBlock(pointInputDelaySamples, pointWorkBuffer, numSamples);
+
+            if (midSideActive)
+                encodeMidSide(pointWorkBuffer, numSamples);
+
+            for (int channel = 0; channel < numChannels; ++channel)
+                pointReferenceBuffer.copyFrom(channel, 0, pointWorkBuffer, channel, 0, numSamples);
+
+            processingBuffer = &pointWorkBuffer;
+        }
+
+        const auto dynamicsActive = settings.dynamicsMode != 0;
+        const auto lookaheadMs = lookaheadMsFromParameter(bandLookaheadParameters[index]->load(std::memory_order_relaxed));
+        const auto lookaheadSamples = static_cast<int>(std::lround(getSampleRate() * lookaheadMs / 1000.0f));
+        const auto inputCoordinateLatency = saturationActive ? lookaheadLatencySamples + linearLatencySamples
+                                                             : totalLatencySamples;
+        const auto detectorDelaySamples = inputCoordinateLatency - std::min(lookaheadSamples, inputCoordinateLatency);
+        const auto useAdvancedDetector = inputCoordinateLatency > 0 && detectorDelaySamples < inputCoordinateLatency;
+        const auto useExternalSidechain = settings.externalSidechain && externalSidechainAvailable;
+
+        if (useExternalSidechain)
+            sidechainDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
+        else if (useAdvancedDetector)
+            lookaheadDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
         else
-            staticTailBits &= ~bit;
+            for (int channel = 0; channel < numChannels; ++channel)
+                detectorInputBuffer.copyFrom(channel, 0, *processingBuffer, channel, 0, numSamples);
 
-        if (! staticEqBands[index].requiresProcessing())
+        if ((useExternalSidechain || useAdvancedDetector) && midSideActive)
+            encodeMidSide(detectorInputBuffer, numSamples);
+
+        if (audibleSolo)
         {
-            staticEqBands[index].processUnityBypass();
+            pointBand.extractDetectorBlock(detectorInputBuffer, pointDetectorBuffer, numSamples);
+            pointBand.extractSoloBlock(saturationActive ? *processingBuffer : regionSourceBuffer,
+                                       regionInputBuffer, numSamples);
+
+            if (settings.audition)
+                for (int channel = 0; channel < numChannels; ++channel)
+                {
+                    auto* audition = auditionBuffer.getWritePointer(channel);
+                    const auto* detector = pointDetectorBuffer.getReadPointer(channel);
+
+                    for (int sample = 0; sample < numSamples; ++sample)
+                        audition[sample] += detector[sample];
+                }
+
+            pointBand.processBlock(pointDetectorBuffer, regionInputBuffer, numSamples, true);
+
+            if (saturationActive)
+                saturation.processBlock(regionInputBuffer, regionInputBuffer,
+                                        saturationProcessedBuffer, saturationReferenceBuffer,
+                                        numSamples);
+
+            const auto& soloBuffer = saturationActive ? saturationProcessedBuffer : regionInputBuffer;
+
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                auto* output = mainBuffer.getWritePointer(channel);
+                const auto* soloed = soloBuffer.getReadPointer(channel);
+
+                for (int sample = 0; sample < numSamples; ++sample)
+                    output[sample] += soloed[sample];
+            }
+
             continue;
         }
 
-        staticEqBands[index].processBlock(buffer, true);
+        if (dynamicsActive)
+        {
+            pointBand.extractDetectorBlock(detectorInputBuffer, pointDetectorBuffer, numSamples);
+
+            if (settings.audition)
+                for (int channel = 0; channel < numChannels; ++channel)
+                {
+                    auto* audition = auditionBuffer.getWritePointer(channel);
+                    const auto* detector = pointDetectorBuffer.getReadPointer(channel);
+
+                    for (int sample = 0; sample < numSamples; ++sample)
+                        audition[sample] += detector[sample];
+                }
+
+            pointBand.processBlock(pointDetectorBuffer, *processingBuffer, numSamples);
+        }
+        else
+        {
+            pointBand.processBlock(*processingBuffer, *processingBuffer, numSamples);
+        }
+
+        if (saturationActive)
+        {
+            saturation.processBlock(*processingBuffer, pointReferenceBuffer,
+                                    saturationProcessedBuffer, saturationReferenceBuffer,
+                                    numSamples);
+
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                auto* output = mainBuffer.getWritePointer(channel);
+                const auto* processed = saturationProcessedBuffer.getReadPointer(channel);
+                const auto* reference = saturationReferenceBuffer.getReadPointer(channel);
+
+                for (int sample = 0; sample < numSamples; ++sample)
+                    output[sample] += processed[sample] - reference[sample];
+            }
+        }
     }
 
+    if (auditionActive)
+        for (int channel = 0; channel < numChannels; ++channel)
+            mainBuffer.copyFrom(channel, 0, auditionBuffer, channel, 0, numSamples);
+
     if (midSideActive)
-        decodeMidSide(buffer);
+        decodeMidSide(mainBuffer, numSamples);
 
     if (wetActive)
     {
-        const auto numChannels = juce::jmin(buffer.getNumChannels(), dryBuffer.getNumChannels());
-        const auto numSamples = juce::jmin(buffer.getNumSamples(), dryBuffer.getNumSamples());
+        const auto wetChannels = juce::jmin(mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
+        const auto wetSamples = juce::jmin(numSamples, dryBuffer.getNumSamples());
 
         if (wetSmoothed.isSmoothing())
         {
-            for (int sample = 0; sample < numSamples; ++sample)
+            for (int sample = 0; sample < wetSamples; ++sample)
             {
                 const auto wetGain = wetSmoothed.getNextValue();
                 const auto dryGain = 1.0f - wetGain;
 
-                for (int channel = 0; channel < numChannels; ++channel)
+                for (int channel = 0; channel < wetChannels; ++channel)
                 {
-                    auto* output = buffer.getWritePointer(channel);
+                    auto* output = mainBuffer.getWritePointer(channel);
                     const auto dry = dryBuffer.getReadPointer(channel)[sample];
                     output[sample] = output[sample] * wetGain + dry * dryGain;
                 }
@@ -760,21 +1706,103 @@ void StrataAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             const auto wetGain = wetSmoothed.getNextValue();
             const auto dryGain = 1.0f - wetGain;
 
-            for (int channel = 0; channel < numChannels; ++channel)
+            for (int channel = 0; channel < wetChannels; ++channel)
             {
-                auto* output = buffer.getWritePointer(channel);
+                auto* output = mainBuffer.getWritePointer(channel);
                 const auto* dry = dryBuffer.getReadPointer(channel);
 
-                for (int sample = 0; sample < numSamples; ++sample)
+                for (int sample = 0; sample < wetSamples; ++sample)
                     output[sample] = output[sample] * wetGain + dry[sample] * dryGain;
             }
         }
     }
 
-    if (outputGainActive)
-        applySmoothedGain(buffer, outputGainSmoothed);
+    if (modeTransitionPosition >= 0)
+    {
+        for (int sample = 0; sample < numSamples; ++sample)
+        {
+            auto transitionGain = 1.0f;
 
-    spectrumAnalyser.pushSamples(buffer);
+            if (! modeTransitionCommitted)
+                transitionGain = modeTransitionPosition < modeCrossfadeSamples
+                                 ? 1.0f - static_cast<float>(modeTransitionPosition) / static_cast<float>(modeCrossfadeSamples)
+                                 : 0.0f;
+            else
+                transitionGain = std::min(1.0f, static_cast<float>(modeTransitionPosition) / static_cast<float>(modeCrossfadeSamples));
+
+            for (int channel = 0; channel < numChannels; ++channel)
+                mainBuffer.getWritePointer(channel)[sample] *= transitionGain;
+
+            ++modeTransitionPosition;
+        }
+
+        if (! modeTransitionCommitted && modeTransitionPosition >= modeCrossfadeSamples)
+        {
+            commitModeTransition();
+            modeTransitionPosition = 0;
+        }
+        else if (modeTransitionCommitted && modeTransitionPosition >= modeCrossfadeSamples)
+        {
+            modeTransitionPosition = -1;
+            modeTransitionCommitted = true;
+        }
+    }
+
+    if (outputGainActive)
+        applySmoothedGain(mainBuffer, outputGainSmoothed);
+
+    if (totalLatencySamples > 0)
+        bypassDelayLine.readBlock(totalLatencySamples, inputBuffer, numSamples);
+
+    const auto measurementSamples = juce::jmin(numSamples, inputBuffer.getNumSamples());
+    const auto inputMeanSquare = measureMeanSquare(inputBuffer, measurementSamples);
+    const auto outputMeanSquare = measureMeanSquare(mainBuffer, measurementSamples);
+    inputLevelMeanSquare += (inputMeanSquare - inputLevelMeanSquare) * levelSmoothingAmount;
+    outputLevelMeanSquare += (outputMeanSquare - outputLevelMeanSquare) * levelSmoothingAmount;
+
+    constexpr float minimumMeasuredLevel = 1.0e-8f;
+
+    if (inputLevelMeanSquare > minimumMeasuredLevel && outputLevelMeanSquare > minimumMeasuredLevel)
+        measuredBypassCompensation = juce::jlimit(0.25f, 4.0f,
+                                                  std::sqrt(outputLevelMeanSquare / inputLevelMeanSquare));
+
+    bypassCompensationSmoothed.setTargetValue(gainMatchBypassParameter->load(std::memory_order_relaxed) >= 0.5f
+                                              ? measuredBypassCompensation : 1.0f);
+
+    if (! isSettledAt(bypassMixSmoothed, 0.0f))
+    {
+        for (int sample = 0; sample < numSamples; ++sample)
+        {
+            const auto bypassMix = bypassMixSmoothed.getNextValue();
+            const auto compensation = bypassCompensationSmoothed.getNextValue();
+            const auto processedMix = 1.0f - bypassMix;
+
+            for (int channel = 0; channel < numChannels; ++channel)
+            {
+                auto* output = mainBuffer.getWritePointer(channel);
+                const auto dry = inputBuffer.getReadPointer(channel)[sample] * compensation;
+                output[sample] = output[sample] * processedMix + dry * bypassMix;
+            }
+        }
+    }
+    else
+    {
+        bypassMixSmoothed.getNextValue();
+        bypassCompensationSmoothed.getNextValue();
+    }
+
+    if (analyserPostParameter->load(std::memory_order_relaxed) >= 0.5f)
+        spectrumAnalyser.pushSamples(mainBuffer);
+
+    const auto elapsedMs = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - startTime) * 1000.0;
+    const auto bufferDurationMs = numSamples * millisecondsPerSample;
+
+    if (bufferDurationMs > 0.0)
+    {
+        const auto instantaneousLoad = juce::jlimit(0.0, 100.0, elapsedMs / bufferDurationMs * 100.0);
+        smoothedCpuLoad += (instantaneousLoad - smoothedCpuLoad) * 0.10;
+        cpuLoadPercentage.store(static_cast<float>(smoothedCpuLoad), std::memory_order_relaxed);
+    }
 }
 
 int StrataAudioProcessor::addBand(const strata::BandSpec& spec)
@@ -830,12 +1858,26 @@ strata::BandVisualState StrataAudioProcessor::getVisualBandState(int index) cons
     state.kneeDb = bandKneeParameters[slot]->load(std::memory_order_relaxed);
     state.attackMs = bandAttackParameters[slot]->load(std::memory_order_relaxed);
     state.releaseMs = bandReleaseParameters[slot]->load(std::memory_order_relaxed);
+    state.autoRelease = bandAutoReleaseParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
     state.rangeDb = bandRangeParameters[slot]->load(std::memory_order_relaxed);
     state.gainReductionDb = getRegionGainReductionDb(index);
     state.envelopeDb = getRegionEnvelopeDb(index);
     state.routing = juce::roundToInt(bandRoutingParameters[slot]->load(std::memory_order_relaxed));
     state.detector = juce::roundToInt(bandDetectorParameters[slot]->load(std::memory_order_relaxed));
     state.lookahead = juce::roundToInt(bandLookaheadParameters[slot]->load(std::memory_order_relaxed));
+    state.direction = juce::roundToInt(bandDirectionParameters[slot]->load(std::memory_order_relaxed));
+    state.sidechain = juce::roundToInt(bandSidechainParameters[slot]->load(std::memory_order_relaxed));
+    state.audition = bandAuditionParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    state.muted = bandMuteParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    state.soloed = bandSoloParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    state.bypassed = bandBypassParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    state.outputGainDb = bandOutputGainParameters[slot]->load(std::memory_order_relaxed);
+    state.limiter = bandLimiterParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    state.saturationEnabled = bandSaturationEnabledParameters[slot]->load(std::memory_order_relaxed) >= 0.5f;
+    state.saturationModel = juce::roundToInt(bandSaturationModelParameters[slot]->load(std::memory_order_relaxed));
+    state.saturationDriveDb = bandSaturationDriveParameters[slot]->load(std::memory_order_relaxed);
+    state.saturationMixPercent = bandSaturationMixParameters[slot]->load(std::memory_order_relaxed);
+    state.saturationOversamplingFactor = saturationFactorFromParameter(bandSaturationOversamplingParameters[slot]->load(std::memory_order_relaxed));
     return state;
 }
 
@@ -872,6 +1914,9 @@ void StrataAudioProcessor::setBandParameterNormalised(int index, const char* suf
 
 int StrataAudioProcessor::createPointBand(float frequencyHz, float gainDb)
 {
+    beginUndoCapture();
+    auto createdIndex = -1;
+
     for (int index = 0; index < static_cast<int>(strata::BandModel::maxBands); ++index)
     {
         if (bandActiveParameters[static_cast<std::size_t>(index)]->load(std::memory_order_relaxed) >= 0.5f)
@@ -885,14 +1930,19 @@ int StrataAudioProcessor::createPointBand(float frequencyHz, float gainDb)
         setBandParameterValue(index, "Q", 1.0f);
         setBandParameterNormalised(index, "Active", 1.0f);
         selectBand(index);
-        return index;
+        createdIndex = index;
+        break;
     }
 
-    return -1;
+    endUndoCapture("Create band");
+    return createdIndex;
 }
 
 int StrataAudioProcessor::createRegionBand(float lowFrequencyHz, float highFrequencyHz)
 {
+    beginUndoCapture();
+    auto createdIndex = -1;
+
     for (int index = 0; index < static_cast<int>(strata::BandModel::maxBands); ++index)
     {
         if (bandActiveParameters[static_cast<std::size_t>(index)]->load(std::memory_order_relaxed) >= 0.5f)
@@ -909,10 +1959,12 @@ int StrataAudioProcessor::createRegionBand(float lowFrequencyHz, float highFrequ
         setBandParameterValue(index, "Range", 60.0f);
         setBandParameterNormalised(index, "Active", 1.0f);
         selectBand(index);
-        return index;
+        createdIndex = index;
+        break;
     }
 
-    return -1;
+    endUndoCapture("Create region band");
+    return createdIndex;
 }
 
 void StrataAudioProcessor::setBandType(int index, bool isRegion)
@@ -933,7 +1985,10 @@ void StrataAudioProcessor::deleteBand(int index)
     if (index < 0 || index >= static_cast<int>(strata::BandModel::maxBands))
         return;
 
-    setBandParameterNormalised(index, "Active", 0.0f);
+    performUndoableEdit("Delete band", [this, index]
+    {
+        setBandParameterNormalised(index, "Active", 0.0f);
+    });
 }
 
 void StrataAudioProcessor::selectBand(int index)
@@ -1009,24 +2064,36 @@ void StrataAudioProcessor::setBandDynamicRange(int index, float rangeDb)
 
 void StrataAudioProcessor::setBandDynamicsControl(int index, const char* control, float value)
 {
+    beginUndoCapture();
     static constexpr const char* controls[] = {
         "DynamicsMode", "Threshold", "Ratio", "Knee", "Attack", "Release", "Range",
-        "DynamicRange", "Detector", "Lookahead", "Routing", "AutoRelease"
+        "DynamicRange", "Detector", "Lookahead", "Routing", "AutoRelease", "Direction",
+        "Sidechain", "OutputGain", "Audition", "Mute", "Solo", "Bypass", "Limiter"
     };
 
     for (const auto* suffix : controls)
         if (juce::String(control) == suffix)
         {
-            if (juce::String(control) == "AutoRelease")
+            if (juce::String(control) == "AutoRelease"
+                || juce::String(control) == "Audition"
+                || juce::String(control) == "Mute"
+                || juce::String(control) == "Solo"
+                || juce::String(control) == "Bypass"
+                || juce::String(control) == "Limiter")
                 setBandParameterNormalised(index, suffix, value >= 0.5f ? 1.0f : 0.0f);
             else
                 setBandParameterValue(index, suffix, value);
+            endUndoCapture(juce::String("Band ") + control);
             return;
         }
+
+    endUndoCapture(juce::String("Band ") + control);
 }
 
 void StrataAudioProcessor::beginBandGesture(int index)
 {
+    beginUndoCapture();
+
     for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange", "LowFrequency", "HighFrequency" })
         if (auto* parameter = bandParameter(index, suffix))
             parameter->beginChangeGesture();
@@ -1037,6 +2104,23 @@ void StrataAudioProcessor::endBandGesture(int index)
     for (const char* suffix : { "Frequency", "Gain", "Q", "DynamicRange", "LowFrequency", "HighFrequency" })
         if (auto* parameter = bandParameter(index, suffix))
             parameter->endChangeGesture();
+
+    endUndoCapture("Band edit");
+}
+
+void StrataAudioProcessor::setBandSoloed(int index, bool soloed)
+{
+    setBandDynamicsControl(index, "Solo", soloed ? 1.0f : 0.0f);
+}
+
+void StrataAudioProcessor::setBandMuted(int index, bool muted)
+{
+    setBandDynamicsControl(index, "Mute", muted ? 1.0f : 0.0f);
+}
+
+void StrataAudioProcessor::setBandBypassed(int index, bool bypassed)
+{
+    setBandDynamicsControl(index, "Bypass", bypassed ? 1.0f : 0.0f);
 }
 
 
@@ -1045,7 +2129,12 @@ float StrataAudioProcessor::getRegionGainReductionDb(int index) const
     if (index < 0 || index >= static_cast<int>(regionDynamicsBands.size()))
         return 0.0f;
 
-    return regionDynamicsBands[static_cast<std::size_t>(index)].getCurrentGainReductionDb();
+    const auto slot = static_cast<std::size_t>(index);
+
+    if (juce::roundToInt(bandTypeParameters[slot]->load(std::memory_order_relaxed)) == 1)
+        return regionDynamicsBands[slot].getCurrentGainReductionDb();
+
+    return pointDynamicsBands[slot].getCurrentGainReductionDb();
 }
 
 float StrataAudioProcessor::getRegionEnvelopeDb(int index) const
@@ -1053,7 +2142,12 @@ float StrataAudioProcessor::getRegionEnvelopeDb(int index) const
     if (index < 0 || index >= static_cast<int>(regionDynamicsBands.size()))
         return -100.0f;
 
-    return regionDynamicsBands[static_cast<std::size_t>(index)].getCurrentEnvelopeDb();
+    const auto slot = static_cast<std::size_t>(index);
+
+    if (juce::roundToInt(bandTypeParameters[slot]->load(std::memory_order_relaxed)) == 1)
+        return regionDynamicsBands[slot].getCurrentEnvelopeDb();
+
+    return pointDynamicsBands[slot].getCurrentEnvelopeDb();
 }
 
 bool StrataAudioProcessor::hasEditor() const
@@ -1076,7 +2170,7 @@ void StrataAudioProcessor::setStateInformation(const void* data, int sizeInBytes
 {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(parameters.state.getType()))
-            parameters.replaceState(juce::ValueTree::fromXml(*xml));
+            applyValueTreeState(juce::ValueTree::fromXml(*xml));
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

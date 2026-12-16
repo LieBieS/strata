@@ -53,27 +53,58 @@ ControlStripComponent::ControlStripComponent(const BandVisualStateProvider& band
     shapeLabel.setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
     shapeLabel.setFont(juce::Font { juce::FontOptions(8.5f, juce::Font::bold) });
     shapeSelector.onChange = [this] { applyShape(shapeSelector.getSelectedItemIndex()); };
+    shapeSelector.setTitle("Band shape");
+
 
     setupSlider(frequencySlider, frequencyLabel, "FREQ");
     setupSlider(gainSlider, gainLabel, "GAIN");
     setupSlider(qSlider, qLabel, "Q");
     setupSlider(slopeSlider, slopeLabel, "SLOPE");
-    addAndMakeVisible(dynamicsModeSelector);
     addAndMakeVisible(dynamicsModeLabel);
     dynamicsModeLabel.setText("MODE", juce::dontSendNotification);
     dynamicsModeLabel.setJustificationType(juce::Justification::centred);
     dynamicsModeLabel.setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
     dynamicsModeLabel.setFont(juce::Font { juce::FontOptions(8.5f, juce::Font::bold) });
-    dynamicsModeSelector.addItemList({ "Off", "DynEQ", "Full" }, 1);
-    dynamicsModeSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff14232c));
-    dynamicsModeSelector.setColour(juce::ComboBox::textColourId, juce::Colour(0xffc4d2da));
-    dynamicsModeSelector.onChange = [this] { applyDynamicsControl("DynamicsMode", dynamicsModeSelector.getSelectedItemIndex()); };
+
+    for (int mode = 0; mode < static_cast<int>(dynamicsModeButtons.size()); ++mode)
+    {
+        auto& button = dynamicsModeButtons[static_cast<std::size_t>(mode)];
+        addAndMakeVisible(button);
+        button.setClickingTogglesState(true);
+        button.setRadioGroupId(4301);
+        button.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff1f2733));
+        button.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff1d4a44));
+        button.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff9fadc0));
+        button.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff8ff5e4));
+        button.setTitle(button.getButtonText() + " dynamics mode");
+        button.onClick = [this, mode]
+        {
+            if (dynamicsModeButtons[static_cast<std::size_t>(mode)].getToggleState())
+                selectDynamicsMode(mode);
+        };
+    }
     for (auto* combo : { &routingSelector, &detectorSelector, &lookaheadSelector })
     {
         addAndMakeVisible(*combo);
         combo->setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff14232c));
         combo->setColour(juce::ComboBox::textColourId, juce::Colour(0xffc4d2da));
+        combo->setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff2b3f4a));
     }
+
+    for (auto* label : { &routingLabel, &detectorLabel, &lookaheadLabel })
+    {
+        addAndMakeVisible(*label);
+        label->setJustificationType(juce::Justification::centred);
+        label->setColour(juce::Label::textColourId, juce::Colour(0xff687b85));
+        label->setFont(juce::Font { juce::FontOptions(8.5f, juce::Font::bold) });
+    }
+
+    routingLabel.setText("ROUTE", juce::dontSendNotification);
+    detectorLabel.setText("DETECT", juce::dontSendNotification);
+    lookaheadLabel.setText("LOOKAHEAD", juce::dontSendNotification);
+    routingSelector.setTitle("Band routing");
+    detectorSelector.setTitle("Dynamics detector");
+    lookaheadSelector.setTitle("Dynamics lookahead");
 
     routingSelector.addItemList({ "Stereo", "Mid", "Side", "Left", "Right" }, 1);
     detectorSelector.addItemList({ "Peak", "RMS" }, 1);
@@ -181,6 +212,9 @@ void ControlStripComponent::setupSlider(juce::Slider& slider, juce::Label& label
 
     slider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
     slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 58, 16);
+    slider.setTitle(text + " control");
+    slider.setDescription(text + " value. Drag to adjust or type an exact value in the text box.");
+    slider.setWantsKeyboardFocus(true);
     slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffb8c7cf));
     slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
@@ -202,6 +236,37 @@ void ControlStripComponent::setupDynamicsSlider(juce::Slider& slider, juce::Labe
     {
         return textValue.retainCharacters("0123456789.-").getDoubleValue();
     };
+}
+
+
+
+void ControlStripComponent::selectDynamicsMode(int mode)
+{
+    if (mode < 0 || mode > 2)
+        return;
+
+    applyDynamicsControl("DynamicsMode", static_cast<double>(mode));
+}
+
+void ControlStripComponent::setControlVisible(juce::Component& component, bool visible)
+{
+    component.setVisible(visible);
+    component.setEnabled(visible);
+}
+
+void ControlStripComponent::setDynamicsModeVisual(int mode)
+{
+    for (int index = 0; index < static_cast<int>(dynamicsModeButtons.size()); ++index)
+        dynamicsModeButtons[static_cast<std::size_t>(index)].setToggleState(index == mode, juce::dontSendNotification);
+}
+
+int ControlStripComponent::visibleDynamicsMode() const noexcept
+{
+    for (int index = 0; index < static_cast<int>(dynamicsModeButtons.size()); ++index)
+        if (dynamicsModeButtons[static_cast<std::size_t>(index)].getToggleState())
+            return index;
+
+    return -1;
 }
 
 void ControlStripComponent::paint(juce::Graphics& graphics)
@@ -230,60 +295,109 @@ void ControlStripComponent::paint(juce::Graphics& graphics)
 void ControlStripComponent::resized()
 {
     auto area = getLocalBounds().reduced(12, 7);
-    auto identityArea = area.removeFromLeft(142);
-    identityLabel.setBounds(identityArea.removeFromTop(32));
+    const auto compact = getWidth() < 1000;
+    grMeterBounds = {};
 
-    auto shapeArea = area.removeFromLeft(104).reduced(3, 0);
-    shapeLabel.setBounds(shapeArea.removeFromTop(12));
-    shapeSelector.setBounds(shapeArea.removeFromTop(24));
-    area.removeFromLeft(8);
+    const auto primary = interactionController.getSelectedBand();
+    const auto hasSelection = primary >= 0 && countSelectedBands() > 0;
+    const auto band = hasSelection ? bandProvider.getVisualBandState(primary) : BandVisualState {};
+    const auto dynamicsVisible = hasSelection && band.isRegion && band.dynamicsMode != 0;
+    const auto fullVisible = hasSelection && band.isRegion && band.dynamicsMode == 2;
 
-    auto placeKnob = [&area](juce::Slider& slider, juce::Label& label)
+    auto identityArea = area.removeFromLeft(compact ? 118 : 142);
+    identityLabel.setBounds(identityArea.removeFromTop(52));
+
+    if (! hasSelection)
+        return;
+
+    if (! band.isRegion)
     {
-        auto knobArea = area.removeFromLeft(74).reduced(2, 0);
+        auto shapeArea = area.removeFromLeft(100).reduced(3, 0);
+        shapeLabel.setBounds(shapeArea.removeFromTop(12));
+        shapeSelector.setBounds(shapeArea.removeFromTop(24).withHeight(24));
+        area.removeFromLeft(6);
+    }
+
+    auto placeKnob = [&area, compact](juce::Slider& slider, juce::Label& label, bool visible, int width = 66)
+    {
+        if (! visible)
+            return;
+
+        auto knobArea = area.removeFromLeft(compact ? juce::jmin(width, 50) : width).reduced(2, 0);
         label.setBounds(knobArea.removeFromTop(11));
-        slider.setBounds(knobArea);
+        slider.setBounds(knobArea.withHeight(92));
+        area.removeFromLeft(compact ? 1 : 3);
+    };
+
+    placeKnob(frequencySlider, frequencyLabel, true);
+    placeKnob(gainSlider, gainLabel, ! band.isRegion || gainIsRelevant(band.shape));
+    placeKnob(qSlider, qLabel, true);
+    placeKnob(slopeSlider, slopeLabel, band.isRegion || slopeIsRelevant(band.shape), 60);
+
+    if (band.isRegion)
+    {
+        area.removeFromLeft(5);
+        auto modeArea = area.removeFromLeft(compact ? 104 : 118).reduced(2, 0);
+        dynamicsModeLabel.setBounds(modeArea.removeFromTop(11));
+        auto pillRow = modeArea.removeFromTop(24);
+        const std::array<int, 3> widths { compact ? 30 : 34, compact ? 44 : 48, compact ? 30 : 34 };
+
+        for (int mode = 0; mode < static_cast<int>(dynamicsModeButtons.size()); ++mode)
+        {
+            dynamicsModeButtons[static_cast<std::size_t>(mode)].setBounds(pillRow.removeFromLeft(widths[static_cast<std::size_t>(mode)]).reduced(1, 2));
+            pillRow.removeFromLeft(1);
+        }
+
         area.removeFromLeft(4);
-    };
+    }
 
-    placeKnob(frequencySlider, frequencyLabel);
-    placeKnob(gainSlider, gainLabel);
-    placeKnob(qSlider, qLabel);
-    placeKnob(slopeSlider, slopeLabel);
-
-    area.removeFromLeft(8);
-    auto modeArea = area.removeFromLeft(78).reduced(2, 0);
-    dynamicsModeLabel.setBounds(modeArea.removeFromTop(11));
-    dynamicsModeSelector.setBounds(modeArea.removeFromTop(24));
-    area.removeFromLeft(4);
-
-    auto placeDynamicsKnob = [&area](juce::Slider& slider, juce::Label& label)
+    auto placeDynamicsKnob = [&area, compact](juce::Slider& slider, juce::Label& label, bool visible)
     {
-        auto knobArea = area.removeFromLeft(58).reduced(1, 0);
+        if (! visible)
+            return;
+
+        auto knobArea = area.removeFromLeft(compact ? 48 : 58).reduced(1, 0);
         label.setBounds(knobArea.removeFromTop(11));
-        slider.setBounds(knobArea);
-        area.removeFromLeft(2);
+        slider.setBounds(knobArea.withHeight(92));
+        area.removeFromLeft(compact ? 1 : 2);
     };
 
-    placeDynamicsKnob(thresholdSlider, thresholdLabel);
-    placeDynamicsKnob(ratioSlider, ratioLabel);
-    placeDynamicsKnob(attackSlider, attackLabel);
-    placeDynamicsKnob(releaseSlider, releaseLabel);
-    placeDynamicsKnob(kneeSlider, kneeLabel);
-    placeDynamicsKnob(rangeSlider, rangeLabel);
+    placeDynamicsKnob(thresholdSlider, thresholdLabel, dynamicsVisible);
+    placeDynamicsKnob(ratioSlider, ratioLabel, fullVisible);
+    placeDynamicsKnob(attackSlider, attackLabel, fullVisible);
+    placeDynamicsKnob(releaseSlider, releaseLabel, fullVisible);
+    placeDynamicsKnob(kneeSlider, kneeLabel, fullVisible);
+    placeDynamicsKnob(rangeSlider, rangeLabel, dynamicsVisible);
 
-    auto meterArea = area.removeFromLeft(34).reduced(3, 0);
-    grLabel.setBounds(meterArea.removeFromTop(11));
-    grMeterBounds = meterArea.removeFromTop(82).withSizeKeepingCentre(12, 82);
+    if (dynamicsVisible)
+    {
+        auto meterArea = area.removeFromLeft(compact ? 26 : 34).reduced(3, 0);
+        grLabel.setBounds(meterArea.removeFromTop(11));
+        grMeterBounds = meterArea.removeFromTop(82).withSizeKeepingCentre(12, 82);
+    }
 
     auto bottomRow = getLocalBounds().reduced(12, 0);
-    bottomRow.removeFromTop(116);
-    bottomRow = bottomRow.removeFromTop(22);
-    bottomRow.removeFromLeft(560);
-    routingSelector.setBounds(bottomRow.removeFromLeft(86).reduced(2, 0));
-    detectorSelector.setBounds(bottomRow.removeFromLeft(72).reduced(2, 0));
-    lookaheadSelector.setBounds(bottomRow.removeFromLeft(78).reduced(2, 0));
-    autoReleaseButton.setBounds(bottomRow.removeFromLeft(72).reduced(2, 0));
+    bottomRow.removeFromTop(112);
+    bottomRow = bottomRow.removeFromTop(30);
+    bottomRow.removeFromLeft(150);
+
+    auto placeComboRow = [&bottomRow](juce::ComboBox& combo, juce::Label& label, int width, bool visible)
+    {
+        if (! visible)
+            return;
+
+        auto comboArea = bottomRow.removeFromLeft(width).reduced(2, 0);
+        label.setBounds(comboArea.removeFromTop(10));
+        combo.setBounds(comboArea);
+        bottomRow.removeFromLeft(3);
+    };
+
+    placeComboRow(routingSelector, routingLabel, 86, band.isRegion);
+    placeComboRow(detectorSelector, detectorLabel, 76, fullVisible);
+    placeComboRow(lookaheadSelector, lookaheadLabel, 82, fullVisible);
+
+    if (fullVisible)
+        autoReleaseButton.setBounds(bottomRow.removeFromLeft(72).reduced(2, 8));
 }
 
 int ControlStripComponent::countSelectedBands() const
@@ -318,33 +432,56 @@ void ControlStripComponent::refresh()
 
     updatingControls = true;
 
+    const std::array<juce::Component*, 31> controls {
+        &shapeSelector, &shapeLabel,
+        &frequencySlider, &frequencyLabel,
+        &gainSlider, &gainLabel,
+        &qSlider, &qLabel,
+        &slopeSlider, &slopeLabel,
+        &dynamicsModeButtons[0], &dynamicsModeButtons[1], &dynamicsModeButtons[2], &dynamicsModeLabel,
+        &thresholdSlider, &thresholdLabel,
+        &ratioSlider, &ratioLabel,
+        &attackSlider, &attackLabel,
+        &releaseSlider, &releaseLabel,
+        &kneeSlider, &kneeLabel,
+        &rangeSlider, &rangeLabel,
+        &grLabel,
+        &routingSelector, &detectorSelector, &lookaheadSelector,
+        &autoReleaseButton
+    };
+
     if (! hasSelection)
     {
         identityLabel.setText("NO BAND SELECTED", juce::dontSendNotification);
         shapeSelector.setSelectedItemIndex(-1, juce::dontSendNotification);
-        for (auto* component : { static_cast<juce::Component*>(&shapeSelector),
-                                 static_cast<juce::Component*>(&frequencySlider),
-                                 static_cast<juce::Component*>(&gainSlider),
-                                 static_cast<juce::Component*>(&qSlider),
-                                 static_cast<juce::Component*>(&slopeSlider),
-                                 static_cast<juce::Component*>(&dynamicsModeSelector),
-                                 static_cast<juce::Component*>(&thresholdSlider),
-                                 static_cast<juce::Component*>(&ratioSlider),
-                                 static_cast<juce::Component*>(&attackSlider),
-                                 static_cast<juce::Component*>(&releaseSlider),
-                                 static_cast<juce::Component*>(&kneeSlider),
-                                 static_cast<juce::Component*>(&rangeSlider) })
-            component->setEnabled(false);
+        setDynamicsModeVisual(-1);
 
-        grLabel.setVisible(false);
+        for (auto* component : controls)
+            setControlVisible(*component, false);
+
+        for (auto* label : { &routingLabel, &detectorLabel, &lookaheadLabel })
+            setControlVisible(*label, false);
+
+        if (layoutSignature != 0)
+        {
+            layoutSignature = 0;
+            resized();
+        }
+
         updatingControls = false;
+        repaint();
         return;
     }
 
     const auto band = bandProvider.getVisualBandState(primary);
+    const auto typeName = band.isRegion ? "REGION" : shapeName(band.shape).toUpperCase();
+    const auto detail = band.isRegion
+                        ? frequencyText(band.lowFrequencyHz) + " - " + frequencyText(band.highFrequencyHz)
+                          + (band.dynamicsMode == 2 ? " / FULL DYN" : band.dynamicsMode == 1 ? " / DYNEQ" : " / STATIC")
+                        : frequencyText(band.frequencyHz) + " / " + juce::String(band.gainDb, 1) + " dB";
     const auto identity = selectedCount == 1
-                          ? "BAND " + juce::String(primary + 1) + " / " + shapeName(band.shape).toUpperCase()
-                          : juce::String(selectedCount) + " BANDS SELECTED";
+                          ? "BAND " + juce::String(primary + 1) + " / " + typeName + "\n" + detail
+                          : juce::String(selectedCount) + " BANDS SELECTED\nrelative gestures / absolute typing";
     identityLabel.setText(identity, juce::dontSendNotification);
     shapeSelector.setSelectedItemIndex(static_cast<int>(band.shape), juce::dontSendNotification);
 
@@ -391,7 +528,8 @@ void ControlStripComponent::refresh()
     if (! slopeSlider.isMouseButtonDown())
         slopeSlider.setValue(band.slopeDbPerOctave, juce::dontSendNotification);
 
-    dynamicsModeSelector.setSelectedItemIndex(band.dynamicsMode, juce::dontSendNotification);
+    setDynamicsModeVisual(band.dynamicsMode);
+
     if (! thresholdSlider.isMouseButtonDown())
         thresholdSlider.setValue(band.thresholdDb, juce::dontSendNotification);
     if (! ratioSlider.isMouseButtonDown())
@@ -402,6 +540,7 @@ void ControlStripComponent::refresh()
         releaseSlider.setValue(band.releaseMs, juce::dontSendNotification);
     if (! kneeSlider.isMouseButtonDown())
         kneeSlider.setValue(band.kneeDb, juce::dontSendNotification);
+
     const auto dynEqVisible = band.isRegion && band.dynamicsMode == 1;
     const auto rangeMinimum = dynEqVisible ? -18.0 : 0.0;
     const auto rangeMaximum = dynEqVisible ? 18.0 : 60.0;
@@ -412,51 +551,65 @@ void ControlStripComponent::refresh()
 
     if (! rangeSlider.isMouseButtonDown())
         rangeSlider.setValue(dynEqVisible ? band.dynamicRangeDb : band.rangeDb, juce::dontSendNotification);
+
     routingSelector.setSelectedItemIndex(band.routing, juce::dontSendNotification);
     detectorSelector.setSelectedItemIndex(band.detector, juce::dontSendNotification);
     lookaheadSelector.setSelectedItemIndex(band.lookahead, juce::dontSendNotification);
 
+    autoReleaseButton.setToggleState(band.autoRelease, juce::dontSendNotification);
+
     const auto dynamicsVisible = band.isRegion && band.dynamicsMode != 0;
     const auto fullVisible = band.isRegion && band.dynamicsMode == 2;
-    dynamicsModeSelector.setVisible(band.isRegion);
-    dynamicsModeLabel.setVisible(band.isRegion);
-    thresholdSlider.setVisible(dynamicsVisible);
-    thresholdLabel.setVisible(dynamicsVisible);
-    rangeSlider.setVisible(dynamicsVisible);
-    rangeLabel.setVisible(dynamicsVisible);
-    grLabel.setVisible(dynamicsVisible);
-    ratioSlider.setVisible(fullVisible);
-    ratioLabel.setVisible(fullVisible);
-    attackSlider.setVisible(fullVisible);
-    attackLabel.setVisible(fullVisible);
-    releaseSlider.setVisible(fullVisible);
-    releaseLabel.setVisible(fullVisible);
-    kneeSlider.setVisible(fullVisible);
-    kneeLabel.setVisible(fullVisible);
-    routingSelector.setVisible(dynamicsVisible);
-    detectorSelector.setVisible(fullVisible);
-    lookaheadSelector.setVisible(fullVisible);
-    autoReleaseButton.setVisible(fullVisible);
 
-    shapeSelector.setVisible(! band.isRegion);
-    shapeLabel.setVisible(! band.isRegion);
-    shapeSelector.setEnabled(! band.isRegion);
-    frequencySlider.setEnabled(true);
-    gainSlider.setEnabled(! band.isRegion || gainIsRelevant(band.shape));
-    qSlider.setEnabled(true);
-    slopeSlider.setEnabled(band.isRegion || slopeIsRelevant(band.shape));
-    dynamicsModeSelector.setEnabled(band.isRegion);
-    thresholdSlider.setEnabled(dynamicsVisible);
-    ratioSlider.setEnabled(fullVisible);
-    attackSlider.setEnabled(fullVisible);
-    releaseSlider.setEnabled(fullVisible);
-    kneeSlider.setEnabled(fullVisible);
-    rangeSlider.setEnabled(dynamicsVisible);
-    routingSelector.setEnabled(dynamicsVisible);
-    detectorSelector.setEnabled(fullVisible);
-    lookaheadSelector.setEnabled(fullVisible);
-    autoReleaseButton.setEnabled(fullVisible);
+    setControlVisible(shapeSelector, ! band.isRegion);
+    setControlVisible(shapeLabel, ! band.isRegion);
+    setControlVisible(frequencySlider, true);
+    setControlVisible(frequencyLabel, true);
+    setControlVisible(gainSlider, ! band.isRegion || gainIsRelevant(band.shape));
+    setControlVisible(gainLabel, ! band.isRegion || gainIsRelevant(band.shape));
+    setControlVisible(qSlider, true);
+    setControlVisible(qLabel, true);
+    setControlVisible(slopeSlider, band.isRegion || slopeIsRelevant(band.shape));
+    setControlVisible(slopeLabel, band.isRegion || slopeIsRelevant(band.shape));
+
+    for (auto& button : dynamicsModeButtons)
+        setControlVisible(button, band.isRegion);
+    setControlVisible(dynamicsModeLabel, band.isRegion);
+
+    setControlVisible(thresholdSlider, dynamicsVisible);
+    setControlVisible(thresholdLabel, dynamicsVisible);
+    setControlVisible(rangeSlider, dynamicsVisible);
+    setControlVisible(rangeLabel, dynamicsVisible);
+    setControlVisible(grLabel, dynamicsVisible);
+    setControlVisible(ratioSlider, fullVisible);
+    setControlVisible(ratioLabel, fullVisible);
+    setControlVisible(attackSlider, fullVisible);
+    setControlVisible(attackLabel, fullVisible);
+    setControlVisible(releaseSlider, fullVisible);
+    setControlVisible(releaseLabel, fullVisible);
+    setControlVisible(kneeSlider, fullVisible);
+    setControlVisible(kneeLabel, fullVisible);
+    setControlVisible(routingSelector, band.isRegion);
+    setControlVisible(routingLabel, band.isRegion);
+    setControlVisible(detectorSelector, fullVisible);
+    setControlVisible(detectorLabel, fullVisible);
+    setControlVisible(lookaheadSelector, fullVisible);
+    setControlVisible(lookaheadLabel, fullVisible);
+    setControlVisible(autoReleaseButton, fullVisible);
+
+    const auto signature = 1
+                           | (band.isRegion ? 2 : 0)
+                           | (band.dynamicsMode << 2)
+                           | (static_cast<int>(band.shape) << 4);
+
+    if (layoutSignature != signature)
+    {
+        layoutSignature = signature;
+        resized();
+    }
+
     updatingControls = false;
+    repaint();
 }
 
 void ControlStripComponent::captureGesture(AdjustmentKind kind, double controlStartValue)

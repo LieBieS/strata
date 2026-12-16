@@ -22,12 +22,26 @@ struct BandVisualState
     float kneeDb = 6.0f;
     float attackMs = 10.0f;
     float releaseMs = 100.0f;
+    bool autoRelease = false;
     float rangeDb = 60.0f;
     float gainReductionDb = 0.0f;
     float envelopeDb = -100.0f;
     int routing = 0;
     int detector = 0;
     int lookahead = 0;
+    int direction = 0;
+    int sidechain = 0;
+    bool audition = false;
+    bool muted = false;
+    bool soloed = false;
+    bool bypassed = false;
+    float outputGainDb = 0.0f;
+    bool limiter = false;
+    bool saturationEnabled = false;
+    int saturationModel = 0;
+    float saturationDriveDb = 0.0f;
+    float saturationMixPercent = 100.0f;
+    int saturationOversamplingFactor = 1;
 };
 
 class BandVisualStateProvider
