@@ -1,3 +1,4 @@
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <vector>
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
@@ -123,11 +125,76 @@ void configureDemonstrationState(juce::AudioProcessor& processor)
     setParameter(processor, "msEncode", 1.0f);
 }
 
-void renderAudioIntoAnalyser(juce::AudioProcessor& processor)
+void renderAudioIntoAnalyser(juce::AudioProcessor& processor, const juce::File& inputFile = {})
 {
     processor.prepareToPlay(sampleRate, blockSize);
     juce::AudioBuffer<float> buffer(channels, blockSize);
+    juce::AudioBuffer<float> source;
     juce::MidiBuffer midi;
+    auto useRecordedInput = false;
+    auto sourceStart = 0;
+
+    if (inputFile.existsAsFile())
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(inputFile));
+
+        if (reader != nullptr && reader->lengthInSamples > 0 && std::abs(reader->sampleRate - sampleRate) < 0.5)
+        {
+            source.setSize(static_cast<int>(reader->numChannels), static_cast<int>(reader->lengthInSamples));
+            reader->read(&source, 0, static_cast<int>(reader->lengthInSamples), 0, true, true);
+
+            const auto peak = source.getMagnitude(0, source.getNumSamples());
+            if (peak > 0.00001f)
+            {
+                source.applyGain(juce::jmin(8.0f, 0.68f / peak));
+                useRecordedInput = true;
+
+                const auto sourceBlocks = source.getNumSamples() / blockSize;
+                constexpr int renderBlocks = 260;
+                if (sourceBlocks >= renderBlocks)
+                {
+                    std::vector<double> blockEnergy(static_cast<std::size_t>(sourceBlocks), 0.0);
+                    for (int sourceBlock = 0; sourceBlock < sourceBlocks; ++sourceBlock)
+                    {
+                        auto energy = 0.0;
+                        for (int sample = 0; sample < blockSize; ++sample)
+                        {
+                            const auto value = source.getSample(0, sourceBlock * blockSize + sample);
+                            energy += static_cast<double>(value * value);
+                        }
+                        blockEnergy[static_cast<std::size_t>(sourceBlock)] = energy;
+                    }
+
+                    auto bestEnergy = -1.0;
+                    auto bestBlock = 0;
+                    for (int startBlock = 0; startBlock <= sourceBlocks - renderBlocks; ++startBlock)
+                    {
+                        auto energy = 0.0;
+                        for (int offset = 0; offset < renderBlocks; ++offset)
+                            energy += blockEnergy[static_cast<std::size_t>(startBlock + offset)];
+
+                        if (energy > bestEnergy)
+                        {
+                            bestEnergy = energy;
+                            bestBlock = startBlock;
+                        }
+                    }
+
+                    sourceStart = bestBlock * blockSize;
+                }
+
+                std::printf("strata-render: using recorded input %s from %.2fs\n",
+                            inputFile.getFullPathName().toRawUTF8(), sourceStart / sampleRate);
+            }
+        }
+        else if (reader != nullptr)
+        {
+            std::fprintf(stderr, "strata-render: ignoring %s because its sample rate is %.1f\n",
+                         inputFile.getFullPathName().toRawUTF8(), reader->sampleRate);
+        }
+    }
 
     for (int block = 0; block < 260; ++block)
     {
@@ -143,11 +210,21 @@ void renderAudioIntoAnalyser(juce::AudioProcessor& processor)
             const auto highHarmonic = std::sin(twoPi * 14400.0 * time) * 0.03;
             const auto noise = (std::sin(static_cast<double>(sample * 37 + block * 113) * 12.9898) * 43758.5453);
             const auto noiseFraction = noise - std::floor(noise);
-            const auto value = static_cast<float>((low + lowHarmonic + mid + midHarmonic + high + highHarmonic) * 0.45
-                                                  + (noiseFraction - 0.5) * 0.025);
+            const auto syntheticValue = static_cast<float>((low + lowHarmonic + mid + midHarmonic + high + highHarmonic) * 0.45
+                                                           + (noiseFraction - 0.5) * 0.025);
 
-            for (int channel = 0; channel < channels; ++channel)
-                buffer.setSample(channel, sample, value);
+            if (useRecordedInput)
+            {
+                const auto sourceSample = (sourceStart + block * blockSize + sample) % source.getNumSamples();
+                for (int channel = 0; channel < channels; ++channel)
+                    buffer.setSample(channel, sample,
+                                     source.getSample(juce::jmin(channel, source.getNumChannels() - 1), sourceSample));
+            }
+            else
+            {
+                for (int channel = 0; channel < channels; ++channel)
+                    buffer.setSample(channel, sample, syntheticValue);
+            }
         }
 
         processor.processBlock(buffer, midi);
@@ -178,7 +255,8 @@ int main(int argc, char* argv[])
     if (auto* interaction = dynamic_cast<strata::BandInteractionController*>(processor.get()))
         interaction->selectBand(1);
 
-    renderAudioIntoAnalyser(*processor);
+    const auto inputPath = argc > 2 ? juce::String(argv[2]) : juce::String();
+    renderAudioIntoAnalyser(*processor, inputPath.isNotEmpty() ? juce::File(inputPath) : juce::File());
 
     auto* editor = processor->createEditorAndMakeActive();
 
