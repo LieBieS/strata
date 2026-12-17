@@ -327,6 +327,7 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 | `source/ui/chrome/` | Header, bottom bar and shortcut overlay |
 | `tests/audio/strata-tests.cpp` | Headless DSP, state, workflow and UI unit tests |
 | `tests/perf/strata-bench.cpp` | Performance benchmark harness |
+| `tests/perf/README.md` | Performance scenarios, measurement conventions and platform budget policy |
 | `tests/ui/strata-render.cpp` | Deterministic editor snapshot harness |
 | `docs/SPEC.md` | Product and engineering specification |
 | `docs/UI-DESIGN.md` | Interaction and visual design specification |
@@ -339,4 +340,4 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 
 ## Current status
 
-Strata is a working prototype with a broad headless test suite and a deterministic visual harness. It still needs host-by-host validation, Windows packaging and more listening-led tuning before it should be treated as a dependable mixing tool.
+Strata is a working prototype with a broad headless test suite, deterministic visual harness and native package automation. It still needs host-by-host validation, signed public releases, a completed listening programme and broader real-time performance profiling before it should be treated as a dependable mixing tool.

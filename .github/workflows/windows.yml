@@ -54,7 +54,7 @@ jobs:
       - name: Run performance benchmark
         shell: pwsh
         run: |
-          & "${{ steps.locate.outputs.bench }}"
+          & "${{ steps.locate.outputs.bench }}" --profile-callbacks
 
       - name: Package Windows VST3
         shell: pwsh

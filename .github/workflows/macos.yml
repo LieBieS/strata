@@ -31,7 +31,7 @@ jobs:
         run: ./build/tests/strata-dsp-measurements --output-dir=build/measurements
 
       - name: Run performance benchmark
-        run: ./build/tests/strata-bench
+        run: ./build/tests/strata-bench --profile-callbacks
 
       - name: Render editor snapshots
         run: |
