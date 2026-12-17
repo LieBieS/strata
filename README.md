@@ -92,12 +92,12 @@ Requirements on Windows:
 - CMake 3.22 or newer
 - Git and network access for the first JUCE fetch
 
-Clone the repository and build the integration branch:
+Clone the repository and build the main branch:
 
 ```bat
 git clone https://github.com/LieBieS/strata.git
 cd strata
-git checkout crew/integration
+git checkout main
 cmake -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
@@ -141,9 +141,11 @@ macOS uses the physical Option key where the documentation says Alt.
 flowchart LR
     host["Host or standalone shell"] --> processor["StrataAudioProcessor"]
     processor --> parameters["AudioProcessorValueTreeState"]
-    processor --> bandModel["BandModel: 32 managed band slots"]
-    processor --> dsp["DSP processing objects"]
-    processor --> analyser["SpectrumAnalyser FIFO"]
+    parameters --> layout["Processor parameter layout"]
+    processor --> engine["strata::AudioEngine"]
+    engine --> bandModel["BandModel: 32 managed band slots"]
+    engine --> dsp["DSP processing objects"]
+    engine --> analyser["SpectrumAnalyser FIFO"]
     processor --> presets["PresetManager"]
 
     editor["StrataAudioProcessorEditor"] --> header["HeaderBarComponent"]
@@ -163,7 +165,7 @@ flowchart LR
     bench["strata-bench"] --> processor
 ```
 
-`StrataAudioProcessor` is the integration point. It owns the parameter tree, processing objects, preset state, undo state, band interaction implementation and visual state provider. The UI stays behind small interfaces rather than reaching into processor internals directly.
+`StrataAudioProcessor` is the host-facing integration point. It owns the parameter tree, preset state, undo state, band interaction implementation and visual state provider. Parameter construction lives in `ProcessorParameterLayout`, while `ProcessorParameterValues` publishes atomic parameter pointers for realtime reads. `strata::AudioEngine` owns the prepared DSP objects and executes the audio pipeline as named stages. The UI stays behind small interfaces rather than reaching into processor internals directly.
 
 ### Audio signal flow
 

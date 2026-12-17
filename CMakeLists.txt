@@ -44,6 +44,7 @@ target_sources(Strata
         source/engine/AudioEngine.cpp
         source/engine/BandModel.cpp
         source/engine/PresetManager.cpp
+        source/engine/ProcessorParameterLayout.cpp
         source/ui/StrataLookAndFeel.cpp
         source/ui/display/SpectrumDisplayComponent.cpp
         source/ui/display/BandContextMenu.cpp

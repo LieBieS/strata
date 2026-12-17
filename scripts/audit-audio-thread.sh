@@ -3,6 +3,8 @@ set -euo pipefail
 
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 processor_source="$root_dir/source/PluginProcessor.cpp"
+engine_source="$root_dir/source/engine/AudioEngine.cpp"
+engine_header="$root_dir/source/engine/AudioEngine.h"
 band_model_source="$root_dir/source/engine/BandModel.cpp"
 pattern='\b(new|malloc|calloc|realloc|free|Mutex|lock|printf|cout|File|Logger)\b'
 
@@ -14,6 +16,8 @@ if printf '%s\n' "$process_block" | grep -E "$pattern"; then
 fi
 
 for audio_path in \
+    "$engine_source" \
+    "$engine_header" \
     "$band_model_source" \
     "$root_dir/source/dsp/StaticEQBand.h" \
     "$root_dir/source/dsp/filters/TPTFilter.h" \
