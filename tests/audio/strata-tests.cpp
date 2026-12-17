@@ -4252,6 +4252,359 @@ bool testInteractionPolish()
 }
 
 
+bool testLinearPhaseResolutionLatency()
+{
+    constexpr int expectedTaps[] = { 1025, 2049, 4097 };
+
+    for (int choice = 0; choice < 3; ++choice)
+    {
+        auto processor = makeProcessor();
+
+        if (processor == nullptr || ! configureLinearRegion(*processor)
+            || ! setHostedParameter(*processor, "linearPhaseResolution", static_cast<float>(choice)))
+        {
+            std::fprintf(stderr, "linear-latency: failed to configure resolution %d\n", choice);
+            return false;
+        }
+
+        processor->prepareToPlay(sampleRate, blockSize);
+        const auto reportedLatency = processor->getLatencySamples();
+        const auto expectedLatency = (expectedTaps[choice] - 1) / 2 + strata::linearphase::partitionSize;
+
+        if (reportedLatency != expectedLatency)
+        {
+            std::fprintf(stderr, "linear-latency: resolution %d reported %d expected %d\n",
+                         choice, reportedLatency, expectedLatency);
+            processor->releaseResources();
+            return false;
+        }
+
+        juce::AudioBuffer<float> buffer(channels, blockSize);
+        juce::MidiBuffer midi;
+        auto measuredLatency = -1;
+
+        for (int block = 0; block < 16 && measuredLatency < 0; ++block)
+        {
+            buffer.clear();
+
+            if (block == 0)
+                buffer.setSample(0, 0, 1.0f);
+
+            processor->processBlock(buffer, midi);
+
+            for (int sample = 0; sample < blockSize; ++sample)
+            {
+                if (std::abs(buffer.getSample(0, sample)) > 0.5f)
+                {
+                    measuredLatency = block * blockSize + sample;
+                    break;
+                }
+            }
+        }
+
+        const auto latencyAfterProcessing = processor->getLatencySamples();
+        processor->releaseResources();
+
+        if (measuredLatency != reportedLatency || latencyAfterProcessing != reportedLatency)
+        {
+            std::fprintf(stderr,
+                         "linear-latency: resolution %d measured %d reported %d after %d\n",
+                         choice, measuredLatency, reportedLatency, latencyAfterProcessing);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool testSaturationDelta()
+{
+    constexpr int localBlockSize = 128;
+    constexpr float dryValue = 0.4f;
+    constexpr float deltaValue = 0.1f;
+    constexpr int measurementSample = 10;
+
+    auto measureDelta = [&](float mixPercent)
+    {
+        strata::BandSaturationProcessor processor;
+        processor.prepare(sampleRate, localBlockSize);
+        processor.setTargetParameters(strata::SaturationModel::tube, 12.0f, mixPercent, 4, true);
+        processor.snapToTargets();
+        processor.reset();
+
+        juce::AudioBuffer<float> input(1, localBlockSize);
+        juce::AudioBuffer<float> referenceInput(1, localBlockSize);
+        juce::AudioBuffer<float> deltaInput(1, localBlockSize);
+        juce::AudioBuffer<float> processed(1, localBlockSize);
+        juce::AudioBuffer<float> reference(1, localBlockSize);
+        input.clear();
+        referenceInput.clear();
+        deltaInput.clear();
+
+        for (int sample = 0; sample < localBlockSize; ++sample)
+        {
+            input.setSample(0, sample, dryValue);
+            referenceInput.setSample(0, sample, dryValue);
+            deltaInput.setSample(0, sample, deltaValue);
+        }
+
+        for (int block = 0; block < 2; ++block)
+            processor.processBlock(input, referenceInput, processed, reference, localBlockSize, &deltaInput);
+
+        return processed.getSample(0, measurementSample) - reference.getSample(0, measurementSample);
+    };
+
+    const auto dryDelta = measureDelta(0.0f);
+    const auto wetDelta = measureDelta(100.0f);
+
+    if (std::abs(dryDelta - deltaValue) > 0.0001f || std::abs(wetDelta - deltaValue) < 0.01f)
+    {
+        std::fprintf(stderr, "saturation-delta: dry %.6f wet %.6f expected dry %.6f plus saturation\n",
+                     dryDelta, wetDelta, deltaValue);
+        return false;
+    }
+
+    return true;
+}
+
+bool testSaturationDeltaDelay()
+{
+    constexpr int localBlockSize = 128;
+
+    strata::BandSaturationProcessor processor;
+    processor.prepare(sampleRate, localBlockSize);
+    processor.setTargetParameters(strata::SaturationModel::clean, 0.0f, 0.0f, 4, true);
+    processor.snapToTargets();
+    processor.reset();
+
+    juce::AudioBuffer<float> input(1, localBlockSize);
+    juce::AudioBuffer<float> referenceInput(1, localBlockSize);
+    juce::AudioBuffer<float> deltaInput(1, localBlockSize);
+    juce::AudioBuffer<float> processed(1, localBlockSize);
+    juce::AudioBuffer<float> reference(1, localBlockSize);
+    input.clear();
+    referenceInput.clear();
+    deltaInput.clear();
+    processed.clear();
+    reference.clear();
+    deltaInput.setSample(0, 0, 1.0f);
+
+    processor.processBlock(input, referenceInput, processed, reference, localBlockSize, &deltaInput);
+
+    auto peakPosition = -1;
+    auto peakMagnitude = 0.0f;
+
+    for (int sample = 0; sample < localBlockSize; ++sample)
+    {
+        const auto value = processed.getSample(0, sample) - reference.getSample(0, sample);
+
+        if (std::abs(value) > peakMagnitude)
+        {
+            peakMagnitude = std::abs(value);
+            peakPosition = sample;
+        }
+    }
+
+    if (peakPosition != strata::BandSaturationProcessor::maximumLatencySamples || peakMagnitude < 0.99f)
+    {
+        std::fprintf(stderr,
+                     "saturation-delta-delay: peak %d magnitude %.6f expected %d\n",
+                     peakPosition, peakMagnitude, strata::BandSaturationProcessor::maximumLatencySamples);
+        return false;
+    }
+
+    return true;
+}
+
+bool testSaturationMixPreservesDynamics()
+{
+    auto measureMagnitude = [&](bool saturationEnabled, float mixPercent)
+    {
+        auto processor = makeProcessor();
+
+        if (processor == nullptr || ! configureRegionCompressor(*processor, 4.0f))
+            return -1.0;
+
+        if (saturationEnabled
+            && (! setHostedParameter(*processor, "band0SaturationModel", 1.0f)
+                || ! setHostedParameter(*processor, "band0SaturationDrive", 12.0f)
+                || ! setHostedParameter(*processor, "band0SaturationMix", mixPercent)
+                || ! setHostedParameter(*processor, "band0SaturationOversampling", 1.0f)
+                || ! setHostedParameter(*processor, "band0SaturationEnabled", 1.0f)))
+            return -1.0;
+
+        processor->prepareToPlay(sampleRate, blockSize);
+        const auto magnitude = measureProcessorMagnitude(*processor, 316.227766);
+        processor->releaseResources();
+        return magnitude;
+    };
+
+    const auto dryMagnitude = measureMagnitude(false, 0.0f);
+    const auto saturationBypassMagnitude = measureMagnitude(true, 0.0f);
+
+    if (dryMagnitude <= 0.0 || saturationBypassMagnitude <= 0.0
+        || std::abs(saturationBypassMagnitude - dryMagnitude) > dryMagnitude * 0.001)
+    {
+        std::fprintf(stderr,
+                     "saturation-mix-dynamics: dry %.6f saturation mix0 %.6f\n",
+                     dryMagnitude, saturationBypassMagnitude);
+        return false;
+    }
+
+    return true;
+}
+
+bool testSaturationRuntimeLatency()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "saturation-runtime-latency: failed to create processor\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+
+    if (processor->getLatencySamples() != 0)
+    {
+        std::fprintf(stderr, "saturation-runtime-latency: initial latency %d\n",
+                     processor->getLatencySamples());
+        processor->releaseResources();
+        return false;
+    }
+
+    if (! setHostedParameter(*processor, "band0SaturationModel", 0.0f)
+        || ! setHostedParameter(*processor, "band0SaturationDrive", 0.0f)
+        || ! setHostedParameter(*processor, "band0SaturationMix", 100.0f)
+        || ! setHostedParameter(*processor, "band0SaturationOversampling", 0.0f)
+        || ! setHostedParameter(*processor, "band0SaturationEnabled", 1.0f))
+    {
+        std::fprintf(stderr, "saturation-runtime-latency: failed to enable saturation\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    const auto reportedLatency = processor->getLatencySamples();
+
+    if (reportedLatency != strata::BandSaturationProcessor::maximumLatencySamples)
+    {
+        std::fprintf(stderr, "saturation-runtime-latency: reported %d expected %d\n",
+                     reportedLatency, strata::BandSaturationProcessor::maximumLatencySamples);
+        processor->releaseResources();
+        return false;
+    }
+
+    juce::AudioBuffer<float> buffer(channels, blockSize);
+    juce::MidiBuffer midi;
+    auto peakPosition = -1;
+    auto peakMagnitude = 0.0f;
+
+    for (int block = 0; block < 4; ++block)
+    {
+        buffer.clear();
+
+        if (block == 0)
+            for (int channel = 0; channel < channels; ++channel)
+                buffer.setSample(channel, 0, 1.0f);
+
+        processor->processBlock(buffer, midi);
+
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto magnitude = std::abs(buffer.getSample(0, sample));
+
+            if (magnitude > peakMagnitude)
+            {
+                peakMagnitude = magnitude;
+                peakPosition = block * blockSize + sample;
+            }
+        }
+    }
+
+    processor->releaseResources();
+
+    if (peakPosition != reportedLatency || peakMagnitude < 0.8f)
+    {
+        std::fprintf(stderr,
+                     "saturation-runtime-latency: measured %d reported %d magnitude %.5f\n",
+                     peakPosition, reportedLatency, peakMagnitude);
+        return false;
+    }
+
+    return true;
+}
+
+bool testLatencyParameterChanges()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "latency-params: failed to create processor\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+
+    if (processor->getLatencySamples() != 0)
+    {
+        std::fprintf(stderr, "latency-params: default processor unexpectedly reports latency\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    const auto configured = configureRegionCompressor(*processor, 4.0f);
+    const auto configuredLatency = processor->getLatencySamples();
+
+    if (! configured || configuredLatency <= 0)
+    {
+        std::fprintf(stderr,
+                     "latency-params: hosted full-dynamics configuration did not update latency "
+                     "(configured %d latency %d)\n", configured, configuredLatency);
+        processor->releaseResources();
+        return false;
+    }
+
+    const auto fullLatency = processor->getLatencySamples();
+
+    if (! setHostedParameter(*processor, "band0DynamicsMode", 1.0f)
+        || processor->getLatencySamples() != fullLatency)
+    {
+        std::fprintf(stderr, "latency-params: hosted DynEQ change did not preserve dynamics latency\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    if (! setHostedParameter(*processor, "band0DynamicsMode", 0.0f)
+        || processor->getLatencySamples() != 0)
+    {
+        std::fprintf(stderr, "latency-params: hosted dynamics-off change did not clear latency\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    if (! setHostedParameter(*processor, "band0DynamicsMode", 2.0f)
+        || processor->getLatencySamples() != fullLatency)
+    {
+        std::fprintf(stderr, "latency-params: hosted Full change did not restore latency\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    if (! setHostedParameter(*processor, "band0Active", 0.0f)
+        || processor->getLatencySamples() != 0)
+    {
+        std::fprintf(stderr, "latency-params: hosted band deactivation did not clear latency\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    processor->releaseResources();
+    return true;
+}
+
+
 struct TestCase
 {
     std::string_view name;
@@ -4275,6 +4628,7 @@ constexpr TestCase testCases[] = {
     { "detector", testDetector },
     { "ms-routing", testMSRouting },
     { "latency", testLatency },
+    { "latency-params", testLatencyParameterChanges },
     { "auto-release", testAutoRelease },
     { "gain-computer", testGainComputer },
     { "gain-computer-directions", testGainComputerDirections },
@@ -4297,9 +4651,14 @@ constexpr TestCase testCases[] = {
     { "saturation-integration", testSaturationIntegration },
     { "saturation-rate-latency", testSaturationRateLatency },
     { "saturation-bypass", testSaturationBypass },
+    { "saturation-delta", testSaturationDelta },
+    { "saturation-delta-delay", testSaturationDeltaDelay },
+    { "saturation-mix-dynamics", testSaturationMixPreservesDynamics },
+    { "saturation-runtime-latency", testSaturationRuntimeLatency },
     { "linear-fir", testLinearPhaseFir },
     { "linear-reconstruction", testLinearPhaseReconstruction },
     { "linear-mode", testLinearPhaseMode },
+    { "linear-latency", testLinearPhaseResolutionLatency },
     { "linear-region-response", testLinearPhaseRegionResponse },
     { "linear-dynamics", testLinearPhaseDynamics },
     { "linear-zipper", testLinearPhaseFrequencyZipper },
