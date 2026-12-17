@@ -124,6 +124,8 @@ powershell -ExecutionPolicy Bypass -File scripts\validate-windows.ps1
 
 Set `PLUGINVAL_BIN` first when a Windows `pluginval` executable is available. The script builds, runs the tests, measurements and benchmark, optionally runs `pluginval`, and writes a versioned zip plus SHA256 checksum under `artifacts\`. GitHub Actions also builds and packages Windows x64 artefacts on the `windows-2022` runner through `.github/workflows/windows.yml`.
 
+Host behaviour still needs validation in real DAWs. Use the evidence matrix and repeatable sidechain, latency, restore and automation procedures in [docs/HOST_MATRIX.md](docs/HOST_MATRIX.md); automated tests cannot replace host-specific routing checks.
+
 ## Use
 
 Read the full operating guide here: [docs/HOWTO.md](docs/HOWTO.md)

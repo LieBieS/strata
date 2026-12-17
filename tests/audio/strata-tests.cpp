@@ -2133,6 +2133,33 @@ bool testExternalSidechainDisconnectLifecycle()
         return false;
     }
 
+    for (int block = 0; block < 12; ++block)
+        processWithSidechain(1.0f, output);
+
+    auto triggeredOutputMeanSquare = 0.0;
+    auto triggeredInputMeanSquare = 0.0;
+
+    for (int sample = 0; sample < blockSize; ++sample)
+    {
+        const auto phase = 2.0 * pi * frequencyHz
+                           * static_cast<double>(absoluteSample - blockSize + sample) / sampleRate;
+        const auto input = mainAmplitude * std::sin(phase);
+        const auto outputValue = static_cast<double>(output.getSample(0, sample));
+        triggeredInputMeanSquare += input * input;
+        triggeredOutputMeanSquare += outputValue * outputValue;
+    }
+
+    const auto triggeredRelativeDb = juce::Decibels::gainToDecibels(
+        std::sqrt(triggeredOutputMeanSquare / triggeredInputMeanSquare), -100.0);
+
+    if (triggeredRelativeDb > -12.0)
+    {
+        std::fprintf(stderr,
+                     "sidechain-lifecycle: new source did not trigger compression after reconnect (%.3f dB)\n",
+                     triggeredRelativeDb);
+        return false;
+    }
+
     return true;
 }
 
