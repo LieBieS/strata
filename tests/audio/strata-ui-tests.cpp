@@ -430,7 +430,7 @@ bool testControlStrip()
 
     juce::Image image(juce::Image::ARGB, 900, strata::ControlStripComponent::preferredHeight, true);
     juce::Graphics graphics(image);
-    strip.paintEntireComponent(graphics, true);
+    strip.paint(graphics);
 
     if (image.getPixelAt(450, 60).getAlpha() == 0)
     {
