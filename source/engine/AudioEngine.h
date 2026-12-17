@@ -47,6 +47,42 @@ public:
     float getRegionEnvelopeDb(int index) const noexcept;
 
 private:
+    struct ProcessingFrame
+    {
+        juce::AudioBuffer<float>& mainBuffer;
+        int numSamples;
+        int numChannels;
+        bool inputGainActive;
+        bool midSideActive;
+        bool wetActive;
+        bool linearPhaseActive;
+        bool auditionActive;
+        bool soloActive;
+        int totalLatencySamples;
+        int linearLatencySamples;
+        int saturationLatencySamples;
+        std::uint32_t activeBandBits;
+        std::uint32_t regionBandBits;
+        bool externalSidechainAvailable;
+    };
+
+    struct PlaybackState
+    {
+        bool auditionActive = false;
+        bool soloActive = false;
+    };
+
+    void updateSmoothedControlTargets();
+    void updatePendingProcessingMode() noexcept;
+    PlaybackState analysePlaybackState(std::uint32_t activeBits, std::uint32_t regionBits) const noexcept;
+    void captureSidechain(const juce::AudioBuffer<float>* sidechainBuffer, const ProcessingFrame& frame);
+    void prepareMainInput(const ProcessingFrame& frame);
+    void processRegionBands(const ProcessingFrame& frame);
+    void processPointBands(const ProcessingFrame& frame);
+    void applyDryWetMix(const ProcessingFrame& frame);
+    void applyModeTransition(const ProcessingFrame& frame);
+    void applyBypassMix(const ProcessingFrame& frame);
+    void updateCpuLoadMeasurement(int numSamples, std::int64_t startTime) noexcept;
     bool usesAnyDynamics(int changedBandIndex = -1,
                          BandParameterKind changedKind = BandParameterKind::none,
                          float changedValue = 0.0f) const noexcept;

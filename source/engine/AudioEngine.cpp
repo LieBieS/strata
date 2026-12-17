@@ -550,43 +550,21 @@ strata::PointDynamicsSettings AudioEngine::pointSettingsForBand(int index) const
     return settings;
 }
 
-void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
-                          const juce::AudioBuffer<float>* sidechainBuffer,
-                          bool externalSidechainAvailable,
-                          int reportedLatencySamples)
+void AudioEngine::updateSmoothedControlTargets()
 {
-    juce::ScopedNoDenormals noDenormals;
-    strata::BandModel::AudioCallbackScope audioCallbackScope(bands);
-    bands.publishActiveBandMask();
-
-    const auto numSamples = mainBuffer.getNumSamples();
-    const auto numChannels = juce::jmin(mainBuffer.getNumChannels(), regionInputBuffer.getNumChannels());
-
-    for (int channel = 0; channel < numChannels; ++channel)
-        inputBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, numSamples);
-
-    bypassDelayLine.writeBlock(inputBuffer);
-
-    const auto startTime = juce::Time::getHighResolutionTicks();
-
-    if (parameters.analyserPostParameter->load(std::memory_order_relaxed) < 0.5f)
-        spectrumAnalyser.pushSamples(mainBuffer);
-
     const auto inputGain = juce::Decibels::decibelsToGain(parameters.inputGainParameter->load());
     const auto outputGain = juce::Decibels::decibelsToGain(parameters.outputGainParameter->load());
     const auto wet = parameters.dryWetParameter->load() / 100.0f;
-    const auto msEncode = parameters.msEncodeParameter->load() >= 0.5f;
 
     inputGainSmoothed.setTargetValue(inputGain);
     outputGainSmoothed.setTargetValue(outputGain);
     wetSmoothed.setTargetValue(wet);
     bypassMixSmoothed.setTargetValue(parameters.bypassParameter->load(std::memory_order_relaxed) >= 0.5f ? 1.0f : 0.0f);
 
-    const bool inputGainActive = ! isSettledAt(inputGainSmoothed, 1.0f);
-    const bool outputGainActive = ! isSettledAt(outputGainSmoothed, 1.0f);
-    const bool wetActive = ! isSettledAt(wetSmoothed, 1.0f);
-    const bool midSideActive = msEncode && mainBuffer.getNumChannels() >= 2;
+}
 
+void AudioEngine::updatePendingProcessingMode() noexcept
+{
     const auto targetProcessingMode = usesLinearPhaseMode() ? 1 : 0;
     const auto targetLinearPhaseTaps = linearPhaseTapsFromParameter();
 
@@ -614,13 +592,10 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         modeTransitionCommitted = false;
     }
 
-    const auto linearPhaseActive = currentProcessingMode == 1;
-    const auto linearLatencySamples = linearPhaseActive ? linearLatencySamplesForTaps(currentLinearPhaseTaps) : 0;
-    const auto saturationLatencySamples = preparedSaturationLatencySamples.load(std::memory_order_relaxed);
-    const auto totalLatencySamples = reportedLatencySamples;
+}
 
-    const auto activeBandBits = cachedActiveBandBits.load(std::memory_order_relaxed);
-    const auto regionBandBits = cachedRegionBandBits.load(std::memory_order_relaxed);
+AudioEngine::PlaybackState AudioEngine::analysePlaybackState(std::uint32_t activeBandBits, std::uint32_t regionBandBits) const noexcept
+{
     auto regionSoloActive = false;
     auto pointSoloActive = false;
     auto auditionActive = false;
@@ -647,52 +622,155 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         }
     }
 
-    const auto soloActive = regionSoloActive || pointSoloActive;
+    return { auditionActive, regionSoloActive || pointSoloActive };
+}
 
-    if (externalSidechainAvailable && sidechainBuffer != nullptr)
+void AudioEngine::captureSidechain(const juce::AudioBuffer<float>* sidechainBuffer, const AudioEngine::ProcessingFrame& frame)
+{
+    if (frame.externalSidechainAvailable && sidechainBuffer != nullptr)
     {
         const auto sidechainChannels = sidechainBuffer->getNumChannels();
 
-        for (int channel = 0; channel < numChannels; ++channel)
+        for (int channel = 0; channel < frame.numChannels; ++channel)
         {
             const auto sourceChannel = juce::jmin(channel, sidechainChannels - 1);
-            sidechainInputBuffer.copyFrom(channel, 0, *sidechainBuffer, sourceChannel, 0, numSamples);
+            sidechainInputBuffer.copyFrom(channel, 0, *sidechainBuffer, sourceChannel, 0, frame.numSamples);
         }
 
         sidechainDelayLine.writeBlock(sidechainInputBuffer);
     }
 
-    if (inputGainActive)
-        applySmoothedGain(mainBuffer, inputGainSmoothed);
+}
 
-    lookaheadDelayLine.writeBlock(mainBuffer);
+void AudioEngine::prepareMainInput(const AudioEngine::ProcessingFrame& frame)
+{
+    if (frame.inputGainActive)
+        applySmoothedGain(frame.mainBuffer, inputGainSmoothed);
 
-    if (totalLatencySamples > 0)
-        lookaheadDelayLine.readBlock(totalLatencySamples, mainBuffer, numSamples);
+    lookaheadDelayLine.writeBlock(frame.mainBuffer);
 
-    if (wetActive)
+    if (frame.totalLatencySamples > 0)
+        lookaheadDelayLine.readBlock(frame.totalLatencySamples, frame.mainBuffer, frame.numSamples);
+
+    if (frame.wetActive)
     {
-        const auto dryChannels = juce::jmin(mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
-        const auto drySamples = juce::jmin(numSamples, dryBuffer.getNumSamples());
+        const auto dryChannels = juce::jmin(frame.mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
+        const auto drySamples = juce::jmin(frame.numSamples, dryBuffer.getNumSamples());
 
         for (int channel = 0; channel < dryChannels; ++channel)
-            dryBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, drySamples);
+            dryBuffer.copyFrom(channel, 0, frame.mainBuffer, channel, 0, drySamples);
     }
 
-    if (midSideActive)
-        encodeMidSide(mainBuffer, numSamples);
+    if (frame.midSideActive)
+        encodeMidSide(frame.mainBuffer, frame.numSamples);
+
+    for (int channel = 0; channel < frame.numChannels; ++channel)
+        regionSourceBuffer.copyFrom(channel, 0, frame.mainBuffer, channel, 0, frame.numSamples);
+
+    if (frame.auditionActive)
+        auditionBuffer.clear(0, frame.numSamples);
+
+    if (frame.soloActive)
+        for (int channel = 0; channel < frame.numChannels; ++channel)
+            frame.mainBuffer.clear(channel, 0, frame.numSamples);
+
+}
+
+void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
+                          const juce::AudioBuffer<float>* sidechainBuffer,
+                          bool externalSidechainAvailable,
+                          int reportedLatencySamples)
+{
+    juce::ScopedNoDenormals noDenormals;
+    strata::BandModel::AudioCallbackScope audioCallbackScope(bands);
+    bands.publishActiveBandMask();
+
+    const auto numSamples = mainBuffer.getNumSamples();
+    const auto numChannels = juce::jmin(mainBuffer.getNumChannels(), regionInputBuffer.getNumChannels());
 
     for (int channel = 0; channel < numChannels; ++channel)
-        regionSourceBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, numSamples);
+        inputBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, numSamples);
 
-    if (auditionActive)
-        auditionBuffer.clear(0, numSamples);
+    bypassDelayLine.writeBlock(inputBuffer);
 
-    if (soloActive)
+    const auto startTime = juce::Time::getHighResolutionTicks();
+
+    if (parameters.analyserPostParameter->load(std::memory_order_relaxed) < 0.5f)
+        spectrumAnalyser.pushSamples(mainBuffer);
+
+    const auto msEncode = parameters.msEncodeParameter->load() >= 0.5f;
+
+    updateSmoothedControlTargets();
+
+    const bool inputGainActive = ! isSettledAt(inputGainSmoothed, 1.0f);
+    const bool outputGainActive = ! isSettledAt(outputGainSmoothed, 1.0f);
+    const bool wetActive = ! isSettledAt(wetSmoothed, 1.0f);
+    const bool midSideActive = msEncode && mainBuffer.getNumChannels() >= 2;
+
+    updatePendingProcessingMode();
+
+    const auto linearPhaseActive = currentProcessingMode == 1;
+    const auto linearLatencySamples = linearPhaseActive ? linearLatencySamplesForTaps(currentLinearPhaseTaps) : 0;
+    const auto saturationLatencySamples = preparedSaturationLatencySamples.load(std::memory_order_relaxed);
+    const auto totalLatencySamples = reportedLatencySamples;
+
+    const auto activeBandBits = cachedActiveBandBits.load(std::memory_order_relaxed);
+    const auto regionBandBits = cachedRegionBandBits.load(std::memory_order_relaxed);
+    const auto playbackState = analysePlaybackState(activeBandBits, regionBandBits);
+    const ProcessingFrame frame {
+        mainBuffer,
+        numSamples,
+        numChannels,
+        inputGainActive,
+        midSideActive,
+        wetActive,
+        linearPhaseActive,
+        playbackState.auditionActive,
+        playbackState.soloActive,
+        totalLatencySamples,
+        linearLatencySamples,
+        saturationLatencySamples,
+        activeBandBits,
+        regionBandBits,
+        externalSidechainAvailable
+    };
+
+    captureSidechain(sidechainBuffer, frame);
+
+    prepareMainInput(frame);
+
+    processRegionBands(frame);
+
+    processPointBands(frame);
+
+    if (playbackState.auditionActive)
         for (int channel = 0; channel < numChannels; ++channel)
-            mainBuffer.clear(channel, 0, numSamples);
+            mainBuffer.copyFrom(channel, 0, auditionBuffer, channel, 0, numSamples);
 
-    const auto hasActiveRegion = (activeBandBits & regionBandBits) != 0;
+    if (midSideActive)
+        decodeMidSide(mainBuffer, numSamples);
+
+    applyDryWetMix(frame);
+
+    applyModeTransition(frame);
+
+    if (outputGainActive)
+        applySmoothedGain(mainBuffer, outputGainSmoothed);
+
+    if (totalLatencySamples > 0)
+        bypassDelayLine.readBlock(totalLatencySamples, inputBuffer, numSamples);
+
+    applyBypassMix(frame);
+
+    if (parameters.analyserPostParameter->load(std::memory_order_relaxed) >= 0.5f)
+        spectrumAnalyser.pushSamples(mainBuffer);
+
+    updateCpuLoadMeasurement(numSamples, startTime);
+}
+
+void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
+{
+    const auto hasActiveRegion = (frame.activeBandBits & frame.regionBandBits) != 0;
 
     if (hasActiveRegion)
     {
@@ -700,7 +778,7 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         {
             const auto bit = static_cast<std::uint32_t>(1) << index;
 
-            if ((activeBandBits & bit) == 0 || (regionBandBits & bit) == 0)
+            if ((frame.activeBandBits & bit) == 0 || (frame.regionBandBits & bit) == 0)
                 continue;
 
             auto& regionBand = regionDynamicsBands[index];
@@ -711,9 +789,9 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
             if (settings.bypassed)
                 continue;
 
-            const auto audibleSolo = soloActive && settings.soloed;
+            const auto audibleSolo = frame.soloActive && settings.soloed;
 
-            if (soloActive && ! audibleSolo)
+            if (frame.soloActive && ! audibleSolo)
                 continue;
 
             auto& saturation = saturationProcessors[index];
@@ -723,82 +801,82 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
                                            saturationFactorFromParameter(parameters.bandSaturationOversamplingParameters[index]->load(std::memory_order_relaxed)),
                                            parameters.bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f);
             const auto saturationActive = saturation.requiresProcessing();
-            const auto extractionDelaySamples = lookaheadLatencySamples + (saturationActive ? 0 : saturationLatencySamples);
+            const auto extractionDelaySamples = lookaheadLatencySamples + (saturationActive ? 0 : frame.saturationLatencySamples);
 
-            lookaheadDelayLine.readBlock(extractionDelaySamples, regionInputBuffer, numSamples);
+            lookaheadDelayLine.readBlock(extractionDelaySamples, regionInputBuffer, frame.numSamples);
 
-            if (midSideActive)
-                encodeMidSide(regionInputBuffer, numSamples);
+            if (frame.midSideActive)
+                encodeMidSide(regionInputBuffer, frame.numSamples);
 
             regionBand.setSettings(settings);
             const auto routing = routingFromParameter(parameters.bandRoutingParameters[index]->load(std::memory_order_relaxed));
-            transformToRoutingDomain(regionInputBuffer, routing, midSideActive, numSamples);
-            clearUnroutedChannel(regionInputBuffer, routing, numSamples);
+            transformToRoutingDomain(regionInputBuffer, routing, frame.midSideActive, frame.numSamples);
+            clearUnroutedChannel(regionInputBuffer, routing, frame.numSamples);
 
             const auto lookaheadMs = lookaheadMsFromParameter(parameters.bandLookaheadParameters[index]->load(std::memory_order_relaxed));
             const auto lookaheadSamples = static_cast<int>(std::lround(preparedSampleRate * lookaheadMs / 1000.0f));
             const auto detectorDelaySamples = extractionDelaySamples - std::min(lookaheadSamples, extractionDelaySamples);
             const auto useAdvancedDetector = extractionDelaySamples > 0 && detectorDelaySamples < extractionDelaySamples;
-            const auto useExternalSidechain = settings.externalSidechain && externalSidechainAvailable;
+            const auto useExternalSidechain = settings.externalSidechain && frame.externalSidechainAvailable;
 
             if (useExternalSidechain)
             {
-                sidechainDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
+                sidechainDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, frame.numSamples);
 
-                if (midSideActive)
-                    encodeMidSide(detectorInputBuffer, numSamples);
+                if (frame.midSideActive)
+                    encodeMidSide(detectorInputBuffer, frame.numSamples);
 
-                transformToRoutingDomain(detectorInputBuffer, routing, midSideActive, numSamples);
-                clearUnroutedChannel(detectorInputBuffer, routing, numSamples);
+                transformToRoutingDomain(detectorInputBuffer, routing, frame.midSideActive, frame.numSamples);
+                clearUnroutedChannel(detectorInputBuffer, routing, frame.numSamples);
             }
             else if (useAdvancedDetector)
             {
-                lookaheadDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
+                lookaheadDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, frame.numSamples);
 
-                if (midSideActive)
-                    encodeMidSide(detectorInputBuffer, numSamples);
+                if (frame.midSideActive)
+                    encodeMidSide(detectorInputBuffer, frame.numSamples);
 
-                transformToRoutingDomain(detectorInputBuffer, routing, midSideActive, numSamples);
-                clearUnroutedChannel(detectorInputBuffer, routing, numSamples);
+                transformToRoutingDomain(detectorInputBuffer, routing, frame.midSideActive, frame.numSamples);
+                clearUnroutedChannel(detectorInputBuffer, routing, frame.numSamples);
             }
 
             const auto& detectorInput = useExternalSidechain || useAdvancedDetector ? detectorInputBuffer : regionInputBuffer;
             regionBand.extractBlock(regionInputBuffer, regionBuffer,
                                     detectorInput, detectorBuffer,
-                                    numSamples, linearPhaseActive);
+                                    frame.numSamples, frame.linearPhaseActive);
 
-            for (int channel = 0; channel < numChannels; ++channel)
-                untouchedBuffer.copyFrom(channel, 0, regionBuffer, channel, 0, numSamples);
+            for (int channel = 0; channel < frame.numChannels; ++channel)
+                untouchedBuffer.copyFrom(channel, 0, regionBuffer, channel, 0, frame.numSamples);
 
             const auto effectivelyMuted = settings.muted && ! audibleSolo;
 
             if (! effectivelyMuted)
-                regionBand.processBlock(detectorBuffer, regionBuffer, numSamples);
+                regionBand.processBlock(detectorBuffer, regionBuffer, frame.numSamples);
 
             if (settings.audition)
             {
-                transformFromRoutingDomain(detectorBuffer, routing, midSideActive, numSamples);
+                transformFromRoutingDomain(detectorBuffer, routing, frame.midSideActive, frame.numSamples);
 
-                for (int channel = 0; channel < numChannels; ++channel)
+                for (int channel = 0; channel < frame.numChannels; ++channel)
                 {
                     auto* audition = auditionBuffer.getWritePointer(channel);
                     const auto* detector = detectorBuffer.getReadPointer(channel);
 
-                    for (int sample = 0; sample < numSamples; ++sample)
+                    for (int sample = 0; sample < frame.numSamples; ++sample)
                         audition[sample] += detector[sample];
                 }
             }
 
             if (audibleSolo)
             {
-                transformFromRoutingDomain(regionBuffer, routing, midSideActive, numSamples);
+                transformFromRoutingDomain(regionBuffer, routing, frame.midSideActive, frame.numSamples);
 
-                for (int channel = 0; channel < numChannels; ++channel)
+                for (int channel = 0; channel < frame.numChannels; ++channel)
                 {
-                    auto* output = mainBuffer.getWritePointer(channel);
+                    auto* output = frame.mainBuffer.getWritePointer(channel);
                     const auto* processed = regionBuffer.getReadPointer(channel);
 
-                    for (int sample = 0; sample < numSamples; ++sample)
+                    for (int sample = 0; sample < frame.numSamples; ++sample)
                         output[sample] += processed[sample];
                 }
 
@@ -807,26 +885,26 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
 
             if (saturationActive)
             {
-                for (int channel = 0; channel < numChannels; ++channel)
+                for (int channel = 0; channel < frame.numChannels; ++channel)
                 {
                     auto* delta = saturationDeltaBuffer.getWritePointer(channel);
                     const auto* processed = regionBuffer.getReadPointer(channel);
                     const auto* unprocessed = untouchedBuffer.getReadPointer(channel);
 
-                    for (int sample = 0; sample < numSamples; ++sample)
+                    for (int sample = 0; sample < frame.numSamples; ++sample)
                         delta[sample] = processed[sample] - unprocessed[sample];
                 }
 
                 saturation.processBlock(regionBuffer, regionBuffer,
                                         saturationProcessedBuffer, saturationReferenceBuffer,
-                                        numSamples, &saturationDeltaBuffer);
+                                        frame.numSamples, &saturationDeltaBuffer);
 
-                for (int channel = 0; channel < numChannels; ++channel)
+                for (int channel = 0; channel < frame.numChannels; ++channel)
                 {
                     auto* processed = saturationProcessedBuffer.getWritePointer(channel);
                     const auto* unprocessed = saturationReferenceBuffer.getReadPointer(channel);
 
-                    for (int sample = 0; sample < numSamples; ++sample)
+                    for (int sample = 0; sample < frame.numSamples; ++sample)
                     {
                         if (effectivelyMuted)
                             processed[sample] = -unprocessed[sample];
@@ -835,17 +913,17 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
                     }
                 }
 
-                for (int channel = 0; channel < numChannels; ++channel)
-                    regionBuffer.copyFrom(channel, 0, saturationProcessedBuffer, channel, 0, numSamples);
+                for (int channel = 0; channel < frame.numChannels; ++channel)
+                    regionBuffer.copyFrom(channel, 0, saturationProcessedBuffer, channel, 0, frame.numSamples);
             }
             else
             {
-                for (int channel = 0; channel < numChannels; ++channel)
+                for (int channel = 0; channel < frame.numChannels; ++channel)
                 {
                     auto* processed = regionBuffer.getWritePointer(channel);
                     const auto* unprocessed = untouchedBuffer.getReadPointer(channel);
 
-                    for (int sample = 0; sample < numSamples; ++sample)
+                    for (int sample = 0; sample < frame.numSamples; ++sample)
                     {
                         if (effectivelyMuted)
                             processed[sample] = -unprocessed[sample];
@@ -855,34 +933,38 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
                 }
             }
 
-            transformFromRoutingDomain(regionBuffer, routing, midSideActive, numSamples);
+            transformFromRoutingDomain(regionBuffer, routing, frame.midSideActive, frame.numSamples);
 
-            for (int channel = 0; channel < numChannels; ++channel)
+            for (int channel = 0; channel < frame.numChannels; ++channel)
             {
-                auto* output = mainBuffer.getWritePointer(channel);
+                auto* output = frame.mainBuffer.getWritePointer(channel);
                 const auto* delta = regionBuffer.getReadPointer(channel);
 
-                for (int sample = 0; sample < numSamples; ++sample)
+                for (int sample = 0; sample < frame.numSamples; ++sample)
                     if (delta[sample] > 0.0f || delta[sample] < 0.0f)
                         output[sample] += delta[sample];
             }
         }
     }
 
+}
+
+void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
+{
     for (std::size_t index = 0; index < pointDynamicsBands.size(); ++index)
     {
         const auto bit = static_cast<std::uint32_t>(1) << index;
-        const auto active = (activeBandBits & bit) != 0;
-        const auto isRegion = (regionBandBits & bit) != 0;
+        const auto active = (frame.activeBandBits & bit) != 0;
+        const auto isRegion = (frame.regionBandBits & bit) != 0;
 
         if (isRegion)
             continue;
 
         auto& pointBand = pointDynamicsBands[index];
         const auto settings = pointSettingsForBand(static_cast<int>(index));
-        const auto audibleSolo = soloActive && settings.soloed;
+        const auto audibleSolo = frame.soloActive && settings.soloed;
         const auto effectivelyMuted = settings.muted && ! audibleSolo;
-        const auto suppressedBySolo = soloActive && ! audibleSolo;
+        const auto suppressedBySolo = frame.soloActive && ! audibleSolo;
 
         if (! active || settings.bypassed || effectivelyMuted || suppressedBySolo)
         {
@@ -906,18 +988,18 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
             continue;
         }
 
-        auto* processingBuffer = &mainBuffer;
+        auto* processingBuffer = &frame.mainBuffer;
 
         if (saturationActive)
         {
-            const auto pointInputDelaySamples = lookaheadLatencySamples + linearLatencySamples;
-            lookaheadDelayLine.readBlock(pointInputDelaySamples, pointWorkBuffer, numSamples);
+            const auto pointInputDelaySamples = lookaheadLatencySamples + frame.linearLatencySamples;
+            lookaheadDelayLine.readBlock(pointInputDelaySamples, pointWorkBuffer, frame.numSamples);
 
-            if (midSideActive)
-                encodeMidSide(pointWorkBuffer, numSamples);
+            if (frame.midSideActive)
+                encodeMidSide(pointWorkBuffer, frame.numSamples);
 
-            for (int channel = 0; channel < numChannels; ++channel)
-                pointReferenceBuffer.copyFrom(channel, 0, pointWorkBuffer, channel, 0, numSamples);
+            for (int channel = 0; channel < frame.numChannels; ++channel)
+                pointReferenceBuffer.copyFrom(channel, 0, pointWorkBuffer, channel, 0, frame.numSamples);
 
             processingBuffer = &pointWorkBuffer;
         }
@@ -925,54 +1007,54 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         const auto dynamicsActive = settings.dynamicsMode != 0;
         const auto lookaheadMs = lookaheadMsFromParameter(parameters.bandLookaheadParameters[index]->load(std::memory_order_relaxed));
         const auto lookaheadSamples = static_cast<int>(std::lround(preparedSampleRate * lookaheadMs / 1000.0f));
-        const auto inputCoordinateLatency = saturationActive ? lookaheadLatencySamples + linearLatencySamples
-                                                             : totalLatencySamples;
+        const auto inputCoordinateLatency = saturationActive ? lookaheadLatencySamples + frame.linearLatencySamples
+                                                             : frame.totalLatencySamples;
         const auto detectorDelaySamples = inputCoordinateLatency - std::min(lookaheadSamples, inputCoordinateLatency);
         const auto useAdvancedDetector = inputCoordinateLatency > 0 && detectorDelaySamples < inputCoordinateLatency;
-        const auto useExternalSidechain = settings.externalSidechain && externalSidechainAvailable;
+        const auto useExternalSidechain = settings.externalSidechain && frame.externalSidechainAvailable;
 
         if (useExternalSidechain)
-            sidechainDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
+            sidechainDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, frame.numSamples);
         else if (useAdvancedDetector)
-            lookaheadDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, numSamples);
+            lookaheadDelayLine.readBlock(detectorDelaySamples, detectorInputBuffer, frame.numSamples);
         else
-            for (int channel = 0; channel < numChannels; ++channel)
-                detectorInputBuffer.copyFrom(channel, 0, *processingBuffer, channel, 0, numSamples);
+            for (int channel = 0; channel < frame.numChannels; ++channel)
+                detectorInputBuffer.copyFrom(channel, 0, *processingBuffer, channel, 0, frame.numSamples);
 
-        if ((useExternalSidechain || useAdvancedDetector) && midSideActive)
-            encodeMidSide(detectorInputBuffer, numSamples);
+        if ((useExternalSidechain || useAdvancedDetector) && frame.midSideActive)
+            encodeMidSide(detectorInputBuffer, frame.numSamples);
 
         if (audibleSolo)
         {
-            pointBand.extractDetectorBlock(detectorInputBuffer, pointDetectorBuffer, numSamples);
+            pointBand.extractDetectorBlock(detectorInputBuffer, pointDetectorBuffer, frame.numSamples);
             pointBand.extractSoloBlock(saturationActive ? *processingBuffer : regionSourceBuffer,
-                                       regionInputBuffer, numSamples);
+                                       regionInputBuffer, frame.numSamples);
 
             if (settings.audition)
-                for (int channel = 0; channel < numChannels; ++channel)
+                for (int channel = 0; channel < frame.numChannels; ++channel)
                 {
                     auto* audition = auditionBuffer.getWritePointer(channel);
                     const auto* detector = pointDetectorBuffer.getReadPointer(channel);
 
-                    for (int sample = 0; sample < numSamples; ++sample)
+                    for (int sample = 0; sample < frame.numSamples; ++sample)
                         audition[sample] += detector[sample];
                 }
 
-            pointBand.processBlock(pointDetectorBuffer, regionInputBuffer, numSamples, true);
+            pointBand.processBlock(pointDetectorBuffer, regionInputBuffer, frame.numSamples, true);
 
             if (saturationActive)
                 saturation.processBlock(regionInputBuffer, regionInputBuffer,
                                         saturationProcessedBuffer, saturationReferenceBuffer,
-                                        numSamples);
+                                        frame.numSamples);
 
             const auto& soloBuffer = saturationActive ? saturationProcessedBuffer : regionInputBuffer;
 
-            for (int channel = 0; channel < numChannels; ++channel)
+            for (int channel = 0; channel < frame.numChannels; ++channel)
             {
-                auto* output = mainBuffer.getWritePointer(channel);
+                auto* output = frame.mainBuffer.getWritePointer(channel);
                 const auto* soloed = soloBuffer.getReadPointer(channel);
 
-                for (int sample = 0; sample < numSamples; ++sample)
+                for (int sample = 0; sample < frame.numSamples; ++sample)
                     output[sample] += soloed[sample];
             }
 
@@ -981,64 +1063,61 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
 
         if (dynamicsActive)
         {
-            pointBand.extractDetectorBlock(detectorInputBuffer, pointDetectorBuffer, numSamples);
+            pointBand.extractDetectorBlock(detectorInputBuffer, pointDetectorBuffer, frame.numSamples);
 
             if (settings.audition)
-                for (int channel = 0; channel < numChannels; ++channel)
+                for (int channel = 0; channel < frame.numChannels; ++channel)
                 {
                     auto* audition = auditionBuffer.getWritePointer(channel);
                     const auto* detector = pointDetectorBuffer.getReadPointer(channel);
 
-                    for (int sample = 0; sample < numSamples; ++sample)
+                    for (int sample = 0; sample < frame.numSamples; ++sample)
                         audition[sample] += detector[sample];
                 }
 
-            pointBand.processBlock(pointDetectorBuffer, *processingBuffer, numSamples);
+            pointBand.processBlock(pointDetectorBuffer, *processingBuffer, frame.numSamples);
         }
         else
         {
-            pointBand.processBlock(*processingBuffer, *processingBuffer, numSamples);
+            pointBand.processBlock(*processingBuffer, *processingBuffer, frame.numSamples);
         }
 
         if (saturationActive)
         {
-            for (int channel = 0; channel < numChannels; ++channel)
+            for (int channel = 0; channel < frame.numChannels; ++channel)
             {
                 auto* delta = saturationDeltaBuffer.getWritePointer(channel);
                 const auto* processed = processingBuffer->getReadPointer(channel);
                 const auto* unprocessed = pointReferenceBuffer.getReadPointer(channel);
 
-                for (int sample = 0; sample < numSamples; ++sample)
+                for (int sample = 0; sample < frame.numSamples; ++sample)
                     delta[sample] = processed[sample] - unprocessed[sample];
             }
 
             saturation.processBlock(*processingBuffer, *processingBuffer,
                                     saturationProcessedBuffer, saturationReferenceBuffer,
-                                    numSamples, &saturationDeltaBuffer);
+                                    frame.numSamples, &saturationDeltaBuffer);
 
-            for (int channel = 0; channel < numChannels; ++channel)
+            for (int channel = 0; channel < frame.numChannels; ++channel)
             {
-                auto* output = mainBuffer.getWritePointer(channel);
+                auto* output = frame.mainBuffer.getWritePointer(channel);
                 const auto* processed = saturationProcessedBuffer.getReadPointer(channel);
                 const auto* reference = saturationReferenceBuffer.getReadPointer(channel);
 
-                for (int sample = 0; sample < numSamples; ++sample)
+                for (int sample = 0; sample < frame.numSamples; ++sample)
                     output[sample] += processed[sample] - reference[sample];
             }
         }
     }
 
-    if (auditionActive)
-        for (int channel = 0; channel < numChannels; ++channel)
-            mainBuffer.copyFrom(channel, 0, auditionBuffer, channel, 0, numSamples);
+}
 
-    if (midSideActive)
-        decodeMidSide(mainBuffer, numSamples);
-
-    if (wetActive)
+void AudioEngine::applyDryWetMix(const AudioEngine::ProcessingFrame& frame)
+{
+    if (frame.wetActive)
     {
-        const auto wetChannels = juce::jmin(mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
-        const auto wetSamples = juce::jmin(numSamples, dryBuffer.getNumSamples());
+        const auto wetChannels = juce::jmin(frame.mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
+        const auto wetSamples = juce::jmin(frame.numSamples, dryBuffer.getNumSamples());
 
         if (wetSmoothed.isSmoothing())
         {
@@ -1049,7 +1128,7 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
 
                 for (int channel = 0; channel < wetChannels; ++channel)
                 {
-                    auto* output = mainBuffer.getWritePointer(channel);
+                    auto* output = frame.mainBuffer.getWritePointer(channel);
                     const auto dry = dryBuffer.getReadPointer(channel)[sample];
                     output[sample] = output[sample] * wetGain + dry * dryGain;
                 }
@@ -1062,7 +1141,7 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
 
             for (int channel = 0; channel < wetChannels; ++channel)
             {
-                auto* output = mainBuffer.getWritePointer(channel);
+                auto* output = frame.mainBuffer.getWritePointer(channel);
                 const auto* dry = dryBuffer.getReadPointer(channel);
 
                 for (int sample = 0; sample < wetSamples; ++sample)
@@ -1071,9 +1150,13 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         }
     }
 
+}
+
+void AudioEngine::applyModeTransition(const AudioEngine::ProcessingFrame& frame)
+{
     if (modeTransitionPosition >= 0)
     {
-        for (int sample = 0; sample < numSamples; ++sample)
+        for (int sample = 0; sample < frame.numSamples; ++sample)
         {
             auto transitionGain = 1.0f;
 
@@ -1084,8 +1167,8 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
             else
                 transitionGain = std::min(1.0f, static_cast<float>(modeTransitionPosition) / static_cast<float>(modeCrossfadeSamples));
 
-            for (int channel = 0; channel < numChannels; ++channel)
-                mainBuffer.getWritePointer(channel)[sample] *= transitionGain;
+            for (int channel = 0; channel < frame.numChannels; ++channel)
+                frame.mainBuffer.getWritePointer(channel)[sample] *= transitionGain;
 
             ++modeTransitionPosition;
         }
@@ -1102,15 +1185,13 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         }
     }
 
-    if (outputGainActive)
-        applySmoothedGain(mainBuffer, outputGainSmoothed);
+}
 
-    if (totalLatencySamples > 0)
-        bypassDelayLine.readBlock(totalLatencySamples, inputBuffer, numSamples);
-
-    const auto measurementSamples = juce::jmin(numSamples, inputBuffer.getNumSamples());
+void AudioEngine::applyBypassMix(const AudioEngine::ProcessingFrame& frame)
+{
+    const auto measurementSamples = juce::jmin(frame.numSamples, inputBuffer.getNumSamples());
     const auto inputMeanSquare = measureMeanSquare(inputBuffer, measurementSamples);
-    const auto outputMeanSquare = measureMeanSquare(mainBuffer, measurementSamples);
+    const auto outputMeanSquare = measureMeanSquare(frame.mainBuffer, measurementSamples);
     inputLevelMeanSquare += (inputMeanSquare - inputLevelMeanSquare) * levelSmoothingAmount;
     outputLevelMeanSquare += (outputMeanSquare - outputLevelMeanSquare) * levelSmoothingAmount;
 
@@ -1125,15 +1206,15 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
 
     if (! isSettledAt(bypassMixSmoothed, 0.0f))
     {
-        for (int sample = 0; sample < numSamples; ++sample)
+        for (int sample = 0; sample < frame.numSamples; ++sample)
         {
             const auto bypassMix = bypassMixSmoothed.getNextValue();
             const auto compensation = bypassCompensationSmoothed.getNextValue();
             const auto processedMix = 1.0f - bypassMix;
 
-            for (int channel = 0; channel < numChannels; ++channel)
+            for (int channel = 0; channel < frame.numChannels; ++channel)
             {
-                auto* output = mainBuffer.getWritePointer(channel);
+                auto* output = frame.mainBuffer.getWritePointer(channel);
                 const auto dry = inputBuffer.getReadPointer(channel)[sample] * compensation;
                 output[sample] = output[sample] * processedMix + dry * bypassMix;
             }
@@ -1145,9 +1226,10 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         bypassCompensationSmoothed.getNextValue();
     }
 
-    if (parameters.analyserPostParameter->load(std::memory_order_relaxed) >= 0.5f)
-        spectrumAnalyser.pushSamples(mainBuffer);
+}
 
+void AudioEngine::updateCpuLoadMeasurement(int numSamples, std::int64_t startTime) noexcept
+{
     const auto elapsedMs = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - startTime) * 1000.0;
     const auto bufferDurationMs = numSamples * millisecondsPerSample;
 
@@ -1158,6 +1240,7 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         cpuLoadPercentage.store(static_cast<float>(smoothedCpuLoad), std::memory_order_relaxed);
     }
 }
+
 
 
 }
