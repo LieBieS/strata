@@ -991,11 +991,8 @@ bool StrataAudioProcessor::migrateStateTree(juce::ValueTree& state)
 
     while (version < currentStateVersion)
     {
-        if (version == 0)
-        {
-            state.setProperty("stateVersion", 1, nullptr);
-            version = 1;
-        }
+        state.setProperty("stateVersion", version + 1, nullptr);
+        ++version;
     }
 
     return true;
