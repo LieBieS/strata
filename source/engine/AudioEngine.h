@@ -1,0 +1,122 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include "BandModel.h"
+#include "ParameterConversions.h"
+#include "ProcessorParameterValues.h"
+#include "../dsp/analysis/SpectrumAnalyser.h"
+#include "../dsp/dynamics/PointDynamicsBand.h"
+#include "../dsp/dynamics/RegionDynamicsBand.h"
+#include "../dsp/saturation/BandSaturationProcessor.h"
+#include "../dsp/IntegerBlockDelayLine.h"
+
+#include <functional>
+
+namespace strata
+{
+class AudioEngine final
+{
+public:
+    explicit AudioEngine(ProcessorParameterValues& parameterValues);
+
+    void setLatencyChangedCallback(std::function<void(int)> callback);
+    void prepare(double sampleRate, int samplesPerBlock, int outputChannels);
+    void process(juce::AudioBuffer<float>& mainBuffer,
+                 const juce::AudioBuffer<float>* sidechainBuffer,
+                 bool externalSidechainAvailable,
+                 int reportedLatencySamples);
+
+    BandModel& getBandModel() noexcept { return bands; }
+    const BandModel& getBandModel() const noexcept { return bands; }
+    SpectrumAnalyser& getSpectrumAnalyser() noexcept { return spectrumAnalyser; }
+
+    void updateCachedBandBits(int index,
+                              BandParameterKind changedKind = BandParameterKind::none,
+                              float changedValue = 0.0f) noexcept;
+    void refreshCachedBandBits() noexcept;
+    void refreshLatencyConfiguration(int changedBandIndex = -1,
+                                     BandParameterKind changedKind = BandParameterKind::none,
+                                     float changedValue = 0.0f,
+                                     double fallbackSampleRate = 0.0);
+
+    double getCpuLoadPercentage() const noexcept;
+    double getPreparedSampleRate() const noexcept { return preparedSampleRate; }
+    int getOversamplingFactor() const noexcept;
+    float getRegionGainReductionDb(int index) const noexcept;
+    float getRegionEnvelopeDb(int index) const noexcept;
+
+private:
+    bool usesAnyDynamics(int changedBandIndex = -1,
+                         BandParameterKind changedKind = BandParameterKind::none,
+                         float changedValue = 0.0f) const noexcept;
+    bool usesAnySaturation(int changedBandIndex = -1,
+                           BandParameterKind changedKind = BandParameterKind::none,
+                           float changedValue = 0.0f) const noexcept;
+    bool usesLinearPhaseMode() const noexcept;
+    int linearPhaseTapsFromParameter() const noexcept;
+    int linearLatencySamplesForTaps(int taps) const noexcept;
+    int latencySamplesForConfiguration(bool linearPhase, int taps) const noexcept;
+    void commitModeTransition() noexcept;
+    RegionDynamicsSettings regionSettingsForBand(int index) const noexcept;
+    PointDynamicsSettings pointSettingsForBand(int index) const noexcept;
+    void reportLatencySamples(int latencySamples) noexcept;
+
+    ProcessorParameterValues& parameters;
+    std::function<void(int)> latencyChangedCallback;
+
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> inputGainSmoothed { 1.0f };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGainSmoothed { 1.0f };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> wetSmoothed { 1.0f };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassMixSmoothed { 0.0f };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassCompensationSmoothed { 1.0f };
+    juce::AudioBuffer<float> dryBuffer;
+    juce::AudioBuffer<float> inputBuffer;
+    BandModel bands;
+    SpectrumAnalyser spectrumAnalyser;
+    std::array<PointDynamicsBand, BandModel::maxBands> pointDynamicsBands;
+    std::array<RegionDynamicsBand, BandModel::maxBands> regionDynamicsBands;
+    std::array<juce::AudioBuffer<float>, BandModel::maxBands> regionBandBuffers;
+    std::array<juce::AudioBuffer<float>, BandModel::maxBands> regionDetectorBuffers;
+    juce::AudioBuffer<float> regionInputBuffer;
+    juce::AudioBuffer<float> detectorInputBuffer;
+    juce::AudioBuffer<float> untouchedBuffer;
+    juce::AudioBuffer<float> regionSourceBuffer;
+    juce::AudioBuffer<float> pointDetectorBuffer;
+    juce::AudioBuffer<float> auditionBuffer;
+    juce::AudioBuffer<float> sidechainInputBuffer;
+    juce::AudioBuffer<float> linearInputBuffer;
+    juce::AudioBuffer<float> pointWorkBuffer;
+    juce::AudioBuffer<float> pointReferenceBuffer;
+    juce::AudioBuffer<float> saturationProcessedBuffer;
+    juce::AudioBuffer<float> saturationReferenceBuffer;
+    juce::AudioBuffer<float> saturationDeltaBuffer;
+    std::array<BandSaturationProcessor, BandModel::maxBands> saturationProcessors;
+    IntegerBlockDelayLine lookaheadDelayLine;
+    IntegerBlockDelayLine sidechainDelayLine;
+    IntegerBlockDelayLine bypassDelayLine;
+    std::atomic<std::uint32_t> cachedActiveBandBits { 0 };
+    std::atomic<std::uint32_t> cachedRegionBandBits { 0 };
+    std::atomic<std::uint32_t> cachedStaticParameterBits { 0 };
+    float inputLevelMeanSquare = 0.0f;
+    float outputLevelMeanSquare = 0.0f;
+    float measuredBypassCompensation = 1.0f;
+    float levelSmoothingAmount = 0.05f;
+    double millisecondsPerSample = 0.0;
+    double preparedSampleRate = 0.0;
+    double smoothedCpuLoad = 0.0;
+    std::atomic<float> cpuLoadPercentage { 0.0f };
+    int maximumDynamicsLookaheadSamples = 0;
+    int lookaheadLatencySamples = 0;
+    std::atomic<int> preparedSaturationLatencySamples { 0 };
+    int currentProcessingMode = 0;
+    int pendingProcessingMode = 0;
+    int currentLinearPhaseTaps = 0;
+    int pendingLinearPhaseTaps = 0;
+    int modeTransitionPosition = -1;
+    bool modeTransitionCommitted = true;
+    int modeCrossfadeSamples = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioEngine)
+};
+}

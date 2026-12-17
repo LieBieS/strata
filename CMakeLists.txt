@@ -41,6 +41,7 @@ target_sources(Strata
     PRIVATE
         source/PluginProcessor.cpp
         source/PluginEditor.cpp
+        source/engine/AudioEngine.cpp
         source/engine/BandModel.cpp
         source/engine/PresetManager.cpp
         source/ui/StrataLookAndFeel.cpp
