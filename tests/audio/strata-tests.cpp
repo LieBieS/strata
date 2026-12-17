@@ -4528,9 +4528,12 @@ int main(int argc, char* argv[])
 
         for (const auto& testCase : testCases)
         {
+            std::fprintf(stderr, "START: %.*s\n", static_cast<int>(testCase.name.size()), testCase.name.data());
+            std::fflush(stderr);
             const auto passed = testCase.run();
-            std::printf("%s %.*s\n", passed ? "PASS" : "FAIL",
+            std::fprintf(stderr, "%s %.*s\n", passed ? "PASS" : "FAIL",
                         static_cast<int>(testCase.name.size()), testCase.name.data());
+            std::fflush(stderr);
             allPassed = allPassed && passed;
         }
 
@@ -4541,9 +4544,12 @@ int main(int argc, char* argv[])
     {
         if (testCase.name == requested)
         {
+            std::fprintf(stderr, "START: %.*s\n", static_cast<int>(testCase.name.size()), testCase.name.data());
+            std::fflush(stderr);
             const auto passed = testCase.run();
-            std::printf("%s %.*s\n", passed ? "PASS" : "FAIL",
+            std::fprintf(stderr, "%s %.*s\n", passed ? "PASS" : "FAIL",
                         static_cast<int>(testCase.name.size()), testCase.name.data());
+            std::fflush(stderr);
             return passed ? 0 : 1;
         }
     }
