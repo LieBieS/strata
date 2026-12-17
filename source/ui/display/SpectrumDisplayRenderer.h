@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../../dsp/analysis/SpectrumAnalyser.h"
+#include "BandInteractionController.h"
+#include "BandVisualState.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -19,5 +21,13 @@ public:
                              const SpectrumAnalyser& analyser,
                              float minimumFrequencyHz,
                              float maximumFrequencyHz);
+    static void drawBands(juce::Graphics& graphics,
+                          juce::Rectangle<float> bounds,
+                          const BandVisualStateProvider& bandProvider,
+                          const BandInteractionController* interactionController,
+                          int hoveredBand,
+                          float minimumFrequencyHz,
+                          float maximumFrequencyHz,
+                          float displayRangeDb);
 };
 }

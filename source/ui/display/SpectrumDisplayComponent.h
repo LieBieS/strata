@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../../dsp/analysis/SpectrumAnalyser.h"
-#include "../../dsp/filters/AnalyticFilterResponse.h"
 #include "BandVisualState.h"
 #include "BandInteractionController.h"
 #include "FrequencyEntryController.h"
@@ -11,10 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <array>
-#include <span>
-#include <vector>
 #include <functional>
+#include <vector>
 
 namespace strata
 {
@@ -77,33 +74,7 @@ public:
     static constexpr float displayRangeDb = 12.0f;
 
 private:
-    using BandStates = std::array<BandVisualState, 32>;
-
-    std::span<const BandVisualState> collectBandStates(BandStates& states) const;
-    void drawBands(juce::Graphics& graphics, juce::Rectangle<float> bounds) const;
-    void drawBandCurve(juce::Graphics& graphics,
-                       juce::Rectangle<float> bounds,
-                       const BandVisualState& band,
-                       int index,
-                       double sampleRate,
-                       bool dense,
-                       bool dimmed) const;
-    void drawRegionBand(juce::Graphics& graphics,
-                        juce::Rectangle<float> bounds,
-                        const BandVisualState& band,
-                        int index,
-                        bool dense,
-                        bool dimmed) const;
     int hitTestRegionEdge(juce::Point<float> position, int& edge) const;
-    void drawCompositeCurve(juce::Graphics& graphics,
-                            juce::Rectangle<float> bounds,
-                            std::span<const BandVisualState> bands,
-                            double sampleRate) const;
-    void drawBandBlob(juce::Graphics& graphics,
-                      juce::Rectangle<float> bounds,
-                      const BandVisualState& band,
-                      int index,
-                      bool dimmed) const;
     void drawFrequencyReadouts(juce::Graphics& graphics, juce::Rectangle<float> bounds) const;
     void drawLegend(juce::Graphics& graphics) const;
     void drawRubberBand(juce::Graphics& graphics) const;
@@ -115,10 +86,6 @@ private:
     void textEditorFocusLost(juce::TextEditor& editor) override;
     juce::Rectangle<float> blobBounds(const BandVisualState& band) const noexcept;
     std::vector<int> bandsIntersecting(juce::Rectangle<float> rectangle) const;
-    static bool dynamicsVisible(const BandVisualState& band) noexcept;
-    static float liveGainDb(const BandVisualState& band) noexcept;
-    static double regionPlateauDb(const BandVisualState& band, double frequencyHz, float gainDb) noexcept;
-    static juce::String routingTag(int routing);
 
     SpectrumAnalyser& analyser;
     const BandVisualStateProvider& bandProvider;

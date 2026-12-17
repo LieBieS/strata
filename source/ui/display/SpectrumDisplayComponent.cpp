@@ -3,87 +3,8 @@
 #include "SpectrumDisplayGeometry.h"
 #include "SpectrumDisplayRenderer.h"
 
-#include <array>
-#include <functional>
-
 namespace strata
 {
-namespace
-{
-constexpr int curvePointCount = 360;
-
-float curveY(juce::Rectangle<float> bounds, double magnitudeDb)
-{
-    return SpectrumDisplayComponent::decibelsToY(static_cast<float>(magnitudeDb), bounds);
-}
-
-void drawDashedVertical(juce::Graphics& graphics, float x, float top, float bottom, float dash = 5.0f)
-{
-    for (float y = top; y < bottom; y += dash * 2.0f)
-        graphics.drawLine(x, y, x, std::min(y + dash, bottom), 1.6f);
-}
-
-juce::Path responsePath(juce::Rectangle<float> bounds, std::function<double(double)> response)
-{
-    juce::Path path;
-
-    for (int point = 0; point < curvePointCount; ++point)
-    {
-        const auto proportion = static_cast<float>(point) / static_cast<float>(curvePointCount - 1);
-        const auto x = bounds.getX() + proportion * bounds.getWidth();
-        const auto frequencyHz = SpectrumDisplayComponent::xToFrequency(x, bounds);
-        const auto y = curveY(bounds, response(frequencyHz));
-
-        if (point == 0)
-            path.startNewSubPath(x, y);
-        else
-            path.lineTo(x, y);
-    }
-
-    return path;
-}
-
-juce::Path closedToZero(juce::Path path, juce::Rectangle<float> bounds)
-{
-    const auto zeroY = SpectrumDisplayComponent::decibelsToY(0.0f, bounds);
-    path.lineTo(bounds.getRight(), zeroY);
-    path.lineTo(bounds.getX(), zeroY);
-    path.closeSubPath();
-    return path;
-}
-
-juce::Path fillBetween(juce::Rectangle<float> bounds,
-                       std::function<double(double)> upperResponse,
-                       std::function<double(double)> lowerResponse)
-{
-    juce::Path path;
-
-    for (int point = 0; point < curvePointCount; ++point)
-    {
-        const auto proportion = static_cast<float>(point) / static_cast<float>(curvePointCount - 1);
-        const auto x = bounds.getX() + proportion * bounds.getWidth();
-        const auto frequencyHz = SpectrumDisplayComponent::xToFrequency(x, bounds);
-        const auto y = curveY(bounds, upperResponse(frequencyHz));
-
-        if (point == 0)
-            path.startNewSubPath(x, y);
-        else
-            path.lineTo(x, y);
-    }
-
-    for (int point = curvePointCount - 1; point >= 0; --point)
-    {
-        const auto proportion = static_cast<float>(point) / static_cast<float>(curvePointCount - 1);
-        const auto x = bounds.getX() + proportion * bounds.getWidth();
-        const auto frequencyHz = SpectrumDisplayComponent::xToFrequency(x, bounds);
-        path.lineTo(x, curveY(bounds, lowerResponse(frequencyHz)));
-    }
-
-    path.closeSubPath();
-    return path;
-}
-}
-
 SpectrumDisplayComponent::SpectrumDisplayComponent(SpectrumAnalyser& analyserToUse,
                                                    const BandVisualStateProvider& bandProviderToUse,
                                                    BandInteractionController* interactionControllerToUse)
@@ -252,8 +173,8 @@ double SpectrumDisplayComponent::bellMagnitudeDb(double frequencyHz,
                                                   double gainDb,
                                                   double sampleRate) noexcept
 {
-    const auto magnitude = analyticBellMagnitude(frequencyHz, centreFrequencyHz, q, gainDb, sampleRate);
-    return juce::Decibels::gainToDecibels(magnitude, -100.0);
+    return SpectrumDisplayGeometry::bellMagnitudeDb(
+        frequencyHz, centreFrequencyHz, q, gainDb, sampleRate);
 }
 
 double SpectrumDisplayComponent::shapeMagnitudeDb(TPTShape shape,
@@ -264,25 +185,13 @@ double SpectrumDisplayComponent::shapeMagnitudeDb(TPTShape shape,
                                                    double slopeDbPerOctave,
                                                    double sampleRate) noexcept
 {
-    const auto magnitude = analyticShapeMagnitude(shape,
-                                                  frequencyHz,
-                                                  centreFrequencyHz,
-                                                  q,
-                                                  gainDb,
-                                                  slopeDbPerOctave,
-                                                  sampleRate);
-    return juce::Decibels::gainToDecibels(magnitude, -100.0);
+    return SpectrumDisplayGeometry::shapeMagnitudeDb(
+        shape, frequencyHz, centreFrequencyHz, q, gainDb, slopeDbPerOctave, sampleRate);
 }
 
 juce::Colour SpectrumDisplayComponent::bandColour(int index) noexcept
 {
-    static constexpr std::array<juce::uint32, 12> palette {
-        0xffff8067, 0xff35d6c1, 0xffe9b84d, 0xff61a9f2,
-        0xffa88bea, 0xff65d98a, 0xffff6f9f, 0xff83d8ed,
-        0xffc4dc64, 0xffd99a73, 0xff9fa8ff, 0xff62d0ae
-    };
-
-    return juce::Colour(palette[static_cast<std::size_t>(index) % palette.size()]);
+    return SpectrumDisplayGeometry::bandColour(index);
 }
 
 void SpectrumDisplayComponent::paint(juce::Graphics& graphics)
@@ -293,7 +202,9 @@ void SpectrumDisplayComponent::paint(juce::Graphics& graphics)
                                           minimumFrequencyHz, maximumFrequencyHz);
     SpectrumDisplayRenderer::drawGrid(graphics, bounds,
                                       minimumFrequencyHz, maximumFrequencyHz, displayRangeDb);
-    drawBands(graphics, bounds);
+    SpectrumDisplayRenderer::drawBands(graphics, bounds, bandProvider, interactionController,
+                                       hoveredBand, minimumFrequencyHz, maximumFrequencyHz,
+                                       displayRangeDb);
     drawFrequencyReadouts(graphics, bounds);
     drawLegend(graphics);
     drawRubberBand(graphics);
@@ -736,328 +647,6 @@ void SpectrumDisplayComponent::textEditorFocusLost(juce::TextEditor& editor)
         dismissFrequencyEditor(true);
 }
 
-std::span<const BandVisualState> SpectrumDisplayComponent::collectBandStates(BandStates& states) const
-{
-    const auto count = std::min(bandProvider.getNumVisualBands(), static_cast<int>(states.size()));
-
-    for (int index = 0; index < count; ++index)
-        states[static_cast<std::size_t>(index)] = bandProvider.getVisualBandState(index);
-
-    return { states.data(), static_cast<std::size_t>(std::max(0, count)) };
-}
-
-bool SpectrumDisplayComponent::dynamicsVisible(const BandVisualState& band) noexcept
-{
-    if (band.isRegion)
-        return band.dynamicsMode != 0;
-
-    return std::abs(band.dynamicRangeDb) > 0.01f;
-}
-
-float SpectrumDisplayComponent::liveGainDb(const BandVisualState& band) noexcept
-{
-    if (band.isRegion)
-        return band.gainDb + band.gainReductionDb;
-
-    return band.gainDb + band.dynamicRangeDb;
-}
-
-double SpectrumDisplayComponent::regionPlateauDb(const BandVisualState& band, double frequencyHz, float gainDb) noexcept
-{
-    const auto frequency = std::max(1.0, frequencyHz);
-    const auto low = std::max(1.0f, band.lowFrequencyHz);
-    const auto high = std::max(low * 1.001f, band.highFrequencyHz);
-    const auto rise = 1.0 / (1.0 + std::exp(-std::log(frequency / low) * 10.0));
-    const auto fall = 1.0 / (1.0 + std::exp(-std::log(high / frequency) * 10.0));
-    return static_cast<double>(gainDb) * std::min(rise, fall);
-}
-
-void SpectrumDisplayComponent::drawBands(juce::Graphics& graphics, juce::Rectangle<float> bounds) const
-{
-    BandStates stateStorage {};
-    const auto states = collectBandStates(stateStorage);
-    const auto sampleRate = bandProvider.getVisualSampleRate();
-
-    auto activeCount = 0;
-    auto anySoloed = false;
-
-    for (const auto& band : states)
-    {
-        if (band.active)
-            ++activeCount;
-
-        anySoloed = anySoloed || (band.active && band.soloed);
-    }
-
-    const auto dense = activeCount > 10;
-
-    for (std::size_t index = 0; index < states.size(); ++index)
-    {
-        const auto& band = states[index];
-
-        if (! band.active)
-            continue;
-
-        const auto dimmed = anySoloed && ! band.soloed;
-        drawBandCurve(graphics, bounds, band, static_cast<int>(index), sampleRate, dense, dimmed);
-    }
-
-    drawCompositeCurve(graphics, bounds, states, sampleRate);
-
-    for (std::size_t index = 0; index < states.size(); ++index)
-    {
-        const auto& band = states[index];
-
-        if (! band.active)
-            continue;
-
-        const auto dimmed = anySoloed && ! band.soloed;
-        drawBandBlob(graphics, bounds, band, static_cast<int>(index), dimmed);
-    }
-}
-
-void SpectrumDisplayComponent::drawBandCurve(juce::Graphics& graphics,
-                                             juce::Rectangle<float> bounds,
-                                             const BandVisualState& band,
-                                             int index,
-                                             double sampleRate,
-                                             bool dense,
-                                             bool dimmed) const
-{
-    if (band.isRegion)
-    {
-        drawRegionBand(graphics, bounds, band, index, dense, dimmed);
-        return;
-    }
-
-    const auto colour = bandColour(index);
-    const auto stateAlpha = band.bypassed ? 0.40f : dimmed ? 0.25f : 1.0f;
-    const auto staticResponse = [&band, sampleRate](double frequencyHz)
-    {
-        return shapeMagnitudeDb(band.shape, frequencyHz, band.frequencyHz, band.q,
-                                band.gainDb, band.slopeDbPerOctave, sampleRate);
-    };
-    const auto curve = responsePath(bounds, staticResponse);
-
-    if (! dense)
-    {
-        graphics.setColour(colour.withAlpha(0.075f * stateAlpha));
-        graphics.fillPath(closedToZero(curve, bounds));
-    }
-
-    if (dynamicsVisible(band))
-    {
-        const auto liveResponse = [&band, sampleRate](double frequencyHz)
-        {
-            return shapeMagnitudeDb(band.shape, frequencyHz, band.frequencyHz, band.q,
-                                    liveGainDb(band), band.slopeDbPerOctave, sampleRate);
-        };
-        graphics.setColour(colour.withAlpha((dense ? 0.18f : 0.24f) * stateAlpha));
-        graphics.fillPath(fillBetween(bounds, staticResponse, liveResponse));
-    }
-
-    const auto selected = interactionController != nullptr && interactionController->isBandSelected(index);
-    graphics.setColour(colour.withAlpha((band.muted ? 0.38f : 0.86f) * stateAlpha));
-    graphics.strokePath(curve, juce::PathStrokeType(dense ? 1.2f : selected ? 2.5f : 2.1f));
-
-    if (dynamicsVisible(band))
-    {
-        const auto liveResponse = [&band, sampleRate](double frequencyHz)
-        {
-            return shapeMagnitudeDb(band.shape, frequencyHz, band.frequencyHz, band.q,
-                                    liveGainDb(band), band.slopeDbPerOctave, sampleRate);
-        };
-        graphics.setColour(juce::Colours::white.withAlpha(0.90f * stateAlpha));
-        graphics.strokePath(responsePath(bounds, liveResponse), juce::PathStrokeType(dense ? 1.9f : selected ? 3.4f : 2.8f));
-    }
-}
-
-void SpectrumDisplayComponent::drawRegionBand(juce::Graphics& graphics,
-                                              juce::Rectangle<float> bounds,
-                                              const BandVisualState& band,
-                                              int index,
-                                              bool dense,
-                                              bool dimmed) const
-{
-    const auto lowX = frequencyToX(band.lowFrequencyHz, bounds);
-    const auto highX = frequencyToX(band.highFrequencyHz, bounds);
-    const auto colour = bandColour(index);
-    const auto stateAlpha = band.bypassed ? 0.40f : dimmed ? 0.25f : 1.0f;
-    const auto staticResponse = [&band](double frequencyHz)
-    {
-        return regionPlateauDb(band, frequencyHz, band.gainDb);
-    };
-    const auto liveResponse = [&band](double frequencyHz)
-    {
-        return regionPlateauDb(band, frequencyHz, liveGainDb(band));
-    };
-
-    if (! dense)
-    {
-        for (int pass = 3; pass >= 1; --pass)
-        {
-            const auto fraction = static_cast<float>(pass) / 3.0f;
-            const auto layerResponse = [&band, fraction](double frequencyHz)
-            {
-                return regionPlateauDb(band, frequencyHz, band.gainDb * fraction);
-            };
-            const auto alpha = pass == 3 ? 0.16f : pass == 2 ? 0.10f : 0.055f;
-            graphics.setColour(colour.withAlpha(alpha * stateAlpha));
-            graphics.fillPath(closedToZero(responsePath(bounds, layerResponse), bounds));
-        }
-
-        if (dynamicsVisible(band))
-        {
-            graphics.setColour(colour.withAlpha(0.24f * stateAlpha));
-            graphics.fillPath(fillBetween(bounds, staticResponse, liveResponse));
-        }
-    }
-    else if (dynamicsVisible(band))
-    {
-        graphics.setColour(colour.withAlpha(0.13f * stateAlpha));
-        graphics.fillPath(fillBetween(bounds, staticResponse, liveResponse));
-    }
-
-    const auto selected = interactionController != nullptr && interactionController->isBandSelected(index);
-    graphics.setColour(colour.withAlpha(0.58f * stateAlpha));
-    drawDashedVertical(graphics, lowX, bounds.getY(), bounds.getBottom(), 4.0f);
-    drawDashedVertical(graphics, highX, bounds.getY(), bounds.getBottom(), 4.0f);
-
-    graphics.setColour(colour.withAlpha((band.muted ? 0.40f : 0.90f) * stateAlpha));
-    graphics.strokePath(responsePath(bounds, staticResponse), juce::PathStrokeType(dense ? 1.2f : selected ? 3.2f : 2.4f));
-
-    if (dynamicsVisible(band))
-    {
-        graphics.setColour(juce::Colours::white.withAlpha(0.92f * stateAlpha));
-        graphics.strokePath(responsePath(bounds, liveResponse), juce::PathStrokeType(dense ? 1.4f : selected ? 3.4f : 2.8f));
-    }
-}
-
-void SpectrumDisplayComponent::drawCompositeCurve(juce::Graphics& graphics,
-                                                  juce::Rectangle<float> bounds,
-                                                  std::span<const BandVisualState> bands,
-                                                  double sampleRate) const
-{
-    auto hasActiveBand = false;
-
-    for (const auto& band : bands)
-        hasActiveBand = hasActiveBand || (band.active && ! band.muted);
-
-    if (! hasActiveBand)
-        return;
-
-    const auto totalResponse = [&bands, sampleRate](double frequencyHz)
-    {
-        auto totalDb = 0.0;
-
-        for (const auto& band : bands)
-        {
-            if (! band.active || band.muted)
-                continue;
-
-            if (band.isRegion)
-                totalDb += regionPlateauDb(band, frequencyHz, band.gainDb);
-            else
-                totalDb += shapeMagnitudeDb(band.shape, frequencyHz, band.frequencyHz, band.q,
-                                            band.gainDb, band.slopeDbPerOctave, sampleRate);
-        }
-
-        return totalDb;
-    };
-
-    graphics.setColour(juce::Colour(0xffe7eef1).withAlpha(0.78f));
-    graphics.strokePath(responsePath(bounds, totalResponse), juce::PathStrokeType(1.8f));
-}
-
-juce::String SpectrumDisplayComponent::routingTag(int routing)
-{
-    switch (routing)
-    {
-        case 1: return "MID";
-        case 2: return "SIDE";
-        case 3: return "L";
-        case 4: return "R";
-        default: return {};
-    }
-}
-
-void SpectrumDisplayComponent::drawBandBlob(juce::Graphics& graphics,
-                                            juce::Rectangle<float> bounds,
-                                            const BandVisualState& band,
-                                            int index,
-                                            bool dimmed) const
-{
-    juce::ignoreUnused(bounds);
-    const auto colour = bandColour(index);
-    const auto outer = blobBounds(band);
-    const auto x = outer.getCentreX();
-    const auto y = outer.getCentreY();
-    const auto stateAlpha = band.bypassed ? 0.40f : dimmed ? 0.25f : 1.0f;
-
-    graphics.setColour(juce::Colour(0xff0d151b).withAlpha(0.92f * stateAlpha));
-    graphics.fillEllipse(outer);
-    const auto selected = interactionController != nullptr
-                          && interactionController->isBandSelected(index);
-    const auto hovered = index == hoveredBand;
-
-    if (selected || hovered)
-    {
-        graphics.setColour(colour.withAlpha((hovered ? 0.32f : 0.25f) * stateAlpha));
-        graphics.drawEllipse(outer.expanded(2.4f), hovered && ! selected ? 2.0f : 3.0f);
-    }
-
-    if (dynamicsVisible(band) && ! band.isRegion)
-    {
-        const auto pulse = 0.5f + 0.5f * std::sin(static_cast<float>(juce::Time::getMillisecondCounterHiRes() * 0.006));
-        graphics.setColour(colour.withAlpha((0.20f + pulse * 0.28f) * stateAlpha));
-        graphics.drawEllipse(outer.expanded(4.5f + pulse * 1.5f), 1.8f);
-    }
-
-    graphics.setColour((band.muted ? juce::Colour(0xff74838b) : colour).withAlpha(0.95f * stateAlpha));
-    graphics.drawEllipse(outer.reduced(0.7f), selected ? 2.6f : 2.0f);
-
-    graphics.setColour(juce::Colour(0xffeef6f6).withAlpha(stateAlpha));
-    graphics.setFont(juce::Font { juce::FontOptions(10.5f, juce::Font::bold) });
-    graphics.drawText(juce::String(index + 1), outer, juce::Justification::centred, false);
-
-    if (band.saturationEnabled)
-    {
-        graphics.setColour(juce::Colour(0xffff9d42).withAlpha(stateAlpha));
-        graphics.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre({ x + 10.5f, y + 8.0f }));
-    }
-
-    const auto tag = routingTag(band.routing);
-
-    if (tag.isNotEmpty())
-    {
-        graphics.setColour(juce::Colour(0xff8ff5e4).withAlpha(stateAlpha));
-        graphics.setFont(juce::Font { juce::FontOptions(8.0f, juce::Font::bold) });
-        graphics.drawText(tag, juce::Rectangle<float>(x - 20.0f, y - 28.0f, 40.0f, 10.0f),
-                          juce::Justification::centred, false);
-    }
-
-    if (dynamicsVisible(band))
-    {
-        const auto offsetDb = band.isRegion ? band.gainReductionDb : band.dynamicRangeDb;
-        const auto magnitude = std::abs(offsetDb);
-        const auto text = (offsetDb > 0.0f ? "+" : "-") + juce::String(magnitude, 1);
-        graphics.setColour((magnitude > 0.2f ? colour : juce::Colour(0xff72838d)).withAlpha(stateAlpha));
-        graphics.setFont(juce::Font { juce::FontOptions(8.2f, juce::Font::bold) });
-        graphics.drawText(text,
-                          juce::Rectangle<float>(x - 22.0f, y + 14.0f, 44.0f, 11.0f),
-                          juce::Justification::centred, false);
-    }
-
-    if (band.bypassed || band.muted || band.soloed)
-    {
-        const auto stateText = band.bypassed ? "BYP" : band.muted ? "MUTE" : "SOLO";
-        graphics.setColour(juce::Colour(0xffd7e0e4).withAlpha(0.72f));
-        graphics.setFont(juce::Font { juce::FontOptions(7.5f, juce::Font::bold) });
-        graphics.drawText(stateText, juce::Rectangle<float>(x - 22.0f, y - 13.0f, 44.0f, 9.0f),
-                          juce::Justification::centred, false);
-    }
-}
-
 void SpectrumDisplayComponent::drawFrequencyReadouts(juce::Graphics& graphics, juce::Rectangle<float> bounds) const
 {
     juce::ignoreUnused(bounds);
@@ -1100,14 +689,12 @@ void SpectrumDisplayComponent::drawFrequencyReadouts(juce::Graphics& graphics, j
 
 void SpectrumDisplayComponent::drawLegend(juce::Graphics& graphics) const
 {
-    BandStates stateStorage {};
-    const auto states = collectBandStates(stateStorage);
     juce::String regionNumbers;
     juce::String pointNumbers;
 
-    for (std::size_t index = 0; index < states.size(); ++index)
+    for (int index = 0; index < bandProvider.getNumVisualBands(); ++index)
     {
-        const auto& band = states[index];
+        const auto band = bandProvider.getVisualBandState(index);
 
         if (! band.active)
             continue;
@@ -1117,7 +704,7 @@ void SpectrumDisplayComponent::drawLegend(juce::Graphics& graphics) const
         if (! numbers.isEmpty())
             numbers += " ";
 
-        numbers += juce::String(static_cast<int>(index) + 1);
+        numbers += juce::String(index + 1);
     }
 
     if (regionNumbers.isEmpty() && pointNumbers.isEmpty())

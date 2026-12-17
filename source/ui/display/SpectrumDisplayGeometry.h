@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BandVisualState.h"
+#include "../../dsp/filters/AnalyticFilterResponse.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -30,5 +31,18 @@ public:
     static float yToDecibels(float y,
                              juce::Rectangle<float> bounds,
                              float displayRangeDb) noexcept;
+    static double bellMagnitudeDb(double frequencyHz,
+                                  double centreFrequencyHz,
+                                  double q,
+                                  double gainDb,
+                                  double sampleRate) noexcept;
+    static double shapeMagnitudeDb(TPTShape shape,
+                                   double frequencyHz,
+                                   double centreFrequencyHz,
+                                   double q,
+                                   double gainDb,
+                                   double slopeDbPerOctave,
+                                   double sampleRate) noexcept;
+    static juce::Colour bandColour(int index) noexcept;
 };
 }
