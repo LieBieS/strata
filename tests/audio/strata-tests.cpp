@@ -2587,15 +2587,15 @@ bool testLinearPhaseFir()
 {
     constexpr int taps = 2049;
     constexpr int expectedLatency = (taps - 1) / 2 + strata::linearphase::partitionSize;
-    LinearExtractionAdapter fullRange;
-    fullRange.prepare(kSampleRate, 20.0f, 20000.0f, taps);
+    auto fullRange = std::make_unique<LinearExtractionAdapter>();
+    fullRange->prepare(kSampleRate, 20.0f, 20000.0f, taps);
 
     auto peakValue = 0.0f;
     auto peakIndex = -1;
 
     for (int sample = 0; sample < 4096; ++sample)
     {
-        const auto output = fullRange.processSample(sample == 0 ? 1.0f : 0.0f);
+        const auto output = fullRange->processSample(sample == 0 ? 1.0f : 0.0f);
 
         if (std::abs(output) > peakValue)
         {
@@ -2611,11 +2611,11 @@ bool testLinearPhaseFir()
         return false;
     }
 
-    LinearExtractionAdapter middle;
-    middle.prepare(kSampleRate, 200.0f, 2000.0f, taps);
-    const auto passband = measureLinearMagnitude(middle, 1000.0);
-    const auto lowStop = measureLinearMagnitude(middle, 20.0);
-    const auto highStop = measureLinearMagnitude(middle, 20000.0);
+    auto middle = std::make_unique<LinearExtractionAdapter>();
+    middle->prepare(kSampleRate, 200.0f, 2000.0f, taps);
+    const auto passband = measureLinearMagnitude(*middle, 1000.0);
+    const auto lowStop = measureLinearMagnitude(*middle, 20.0);
+    const auto highStop = measureLinearMagnitude(*middle, 20000.0);
     const auto passbandDb = juce::Decibels::gainToDecibels(passband);
     const auto lowStopDb = juce::Decibels::gainToDecibels(lowStop);
     const auto highStopDb = juce::Decibels::gainToDecibels(highStop);
@@ -2628,7 +2628,7 @@ bool testLinearPhaseFir()
         return false;
     }
 
-    middle.reset();
+    middle->reset();
     constexpr double testFrequencyHz = 1000.0;
     constexpr double pi = juce::MathConstants<double>::pi;
     auto maximumPhaseError = 0.0;
@@ -2636,7 +2636,7 @@ bool testLinearPhaseFir()
     for (int sample = 0; sample < 12288; ++sample)
     {
         const auto phase = 2.0 * pi * testFrequencyHz * static_cast<double>(sample) / kSampleRate;
-        const auto output = middle.processSample(static_cast<float>(std::sin(phase)));
+        const auto output = middle->processSample(static_cast<float>(std::sin(phase)));
 
         if (sample >= 8192)
         {
@@ -2661,12 +2661,12 @@ bool testLinearPhaseReconstruction()
 {
     constexpr int taps = 1025;
     constexpr int latency = (taps - 1) / 2 + strata::linearphase::partitionSize;
-    LinearExtractionAdapter low;
-    LinearExtractionAdapter middle;
-    LinearExtractionAdapter high;
-    low.prepare(kSampleRate, 20.0f, 200.0f, taps);
-    middle.prepare(kSampleRate, 200.0f, 2000.0f, taps);
-    high.prepare(kSampleRate, 2000.0f, 20000.0f, taps);
+    auto low = std::make_unique<LinearExtractionAdapter>();
+    auto middle = std::make_unique<LinearExtractionAdapter>();
+    auto high = std::make_unique<LinearExtractionAdapter>();
+    low->prepare(kSampleRate, 20.0f, 200.0f, taps);
+    middle->prepare(kSampleRate, 200.0f, 2000.0f, taps);
+    high->prepare(kSampleRate, 2000.0f, 20000.0f, taps);
 
     constexpr int totalSamples = 8192;
     std::vector<float> input(static_cast<std::size_t>(totalSamples));
@@ -2681,9 +2681,9 @@ bool testLinearPhaseReconstruction()
     for (int sample = 0; sample < totalSamples; ++sample)
     {
         const auto x = input[static_cast<std::size_t>(sample)];
-        const auto lowBand = low.processSample(x);
-        const auto midBand = middle.processSample(x);
-        const auto highBand = high.processSample(x);
+        const auto lowBand = low->processSample(x);
+        const auto midBand = middle->processSample(x);
+        const auto highBand = high->processSample(x);
         const auto delayedInput = sample >= latency ? input[static_cast<std::size_t>(sample - latency)] : 0.0f;
         const auto residue = delayedInput - lowBand - midBand - highBand;
         const auto reconstructed = lowBand + midBand + highBand + residue;
@@ -2699,9 +2699,9 @@ bool testLinearPhaseReconstruction()
 
     std::vector<float> sineInput(static_cast<std::size_t>(totalSamples));
     std::vector<float> reconstructedOutput(static_cast<std::size_t>(totalSamples));
-    low.reset();
-    middle.reset();
-    high.reset();
+    low->reset();
+    middle->reset();
+    high->reset();
 
     for (int sample = 0; sample < totalSamples; ++sample)
     {
@@ -2710,9 +2710,9 @@ bool testLinearPhaseReconstruction()
                                               + 0.2 * std::sin(2.0 * juce::MathConstants<double>::pi
                                                                * 100.0 * static_cast<double>(sample) / kSampleRate));
         sineInput[static_cast<std::size_t>(sample)] = value;
-        const auto lowBand = low.processSample(value);
-        const auto midBand = middle.processSample(value);
-        const auto highBand = high.processSample(value);
+        const auto lowBand = low->processSample(value);
+        const auto midBand = middle->processSample(value);
+        const auto highBand = high->processSample(value);
         const auto delayedInput = sample >= latency ? sineInput[static_cast<std::size_t>(sample - latency)] : 0.0f;
         reconstructedOutput[static_cast<std::size_t>(sample)] = lowBand + midBand + highBand
                                                                 + (delayedInput - lowBand - midBand - highBand);
