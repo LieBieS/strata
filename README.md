@@ -39,9 +39,10 @@ The manual visual comparison is the important fidelity check for the interface d
 - Stereo, Mid, Side, Left and Right routing for region dynamics
 - Minimum Phase and Linear Phase processing modes
 - L/R and M/S processing domains
-- Input gain, output gain, dry/wet, analyser pre/post and gain-matched bypass
+- Input gain, output gain, dry/wet, simultaneous pre/post analysis and gain-matched bypass
 - Presets, A/B comparison, undo and redo
 - In-app shortcut and gesture reference
+- Floating selected-band control popup
 - Deterministic offline editor renderer for visual inspection
 
 Dynamic Phase remains outside the working feature set. External sidechain behaviour depends on host support for the plug-in's sidechain input bus.
@@ -147,6 +148,10 @@ The shortest useful path:
 
 macOS uses the physical Option key where the documentation says Alt.
 
+## Demo material
+
+`assets/demo/multichannel-ambience-8s.wav` is an eight-second, six-channel 48 kHz ambience file intended for surround-minded evaluation. Strata itself remains stereo or mono, so the file is a test asset rather than a claim of surround processing support. `scripts/generate-multichannel-demo.py` regenerates a deterministic version of the asset. `assets/demo/strata-demo.mp4` is a short rendered demonstration video, with the ad-hoc frame harness preserved in `scripts/demo/`.
+
 ## Architecture
 
 ### Component structure
@@ -159,17 +164,18 @@ flowchart LR
     processor --> engine["strata::AudioEngine"]
     engine --> bandModel["BandModel: 32 managed band slots"]
     engine --> dsp["DSP processing objects"]
-    engine --> analyser["SpectrumAnalyser FIFO"]
+    engine --> preAnalyser["Pre SpectrumAnalyser FIFO"]
+    engine --> postAnalyserTap["Post SpectrumAnalyser FIFO"]
     processor --> presets["PresetManager"]
 
     editor["StrataAudioProcessorEditor"] --> header["HeaderBarComponent"]
     editor --> display["SpectrumDisplayComponent"]
-    editor --> strip["ControlStripComponent"]
+    editor --> popup["BandControlPopupComponent"]
     editor --> bottom["BottomBarComponent"]
     editor --> shortcuts["ShortcutOverlayComponent"]
 
     display --> interaction["BandInteractionController"]
-    strip --> interaction
+    popup --> interaction
     interaction --> processor
     processor --> visual["BandVisualStateProvider"]
     visual --> display
@@ -185,7 +191,8 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    input["Input bus"] --> bypassRef["Capture bypass reference"]
+    input["Input bus"] --> preAnalyser["Pre analyser tap"]
+    preAnalyser --> bypassRef["Capture bypass reference"]
     bypassRef --> inputGain["Input gain"]
     inputGain --> latencyDelay["Latency coordination delay"]
     latencyDelay --> dryCapture["Capture aligned dry signal"]
@@ -219,7 +226,7 @@ flowchart TD
     cached --> audio["Audio-thread parameter reads"]
     audio --> meters["Gain reduction and analyser state"]
     meters --> visual["BandVisualStateProvider"]
-    visual --> repaint["Spectrum and control strip repaint"]
+    visual --> repaint["Spectrum and band popup repaint"]
     params --> undo["State snapshot undo actions"]
     params --> compare["A/B compare state"]
 ```
@@ -323,10 +330,10 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 | `source/dsp/` | Filters, dynamics, saturation, crossover extraction, analyser and delay utilities |
 | `source/engine/` | Band lifecycle, preset management and workflow interfaces |
 | `source/ui/display/` | Spectrum geometry and rendering, frequency entry, band selection and context menus |
-| `source/ui/panels/` | Adaptive selected-band control strip and multi-band adjustment controller |
+| `source/ui/panels/` | Floating band control popup, adaptive band controls and multi-band adjustment controller |
 | `source/ui/chrome/` | Header, bottom bar and shortcut overlay |
 | `tests/audio/strata-tests.cpp` | Headless DSP, state and workflow regression tests |
-| `tests/audio/strata-ui-tests.cpp` | Display, interaction and control-strip regression tests |
+| `tests/audio/strata-ui-tests.cpp` | Display, interaction, control-strip and band-popup regression tests |
 | `tests/perf/strata-bench.cpp` | Performance benchmark harness |
 | `tests/perf/README.md` | Performance scenarios, measurement conventions and platform budget policy |
 | `tests/ui/strata-render.cpp` | Deterministic editor snapshot harness |
@@ -337,6 +344,8 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 | `docs/LISTENING_TUNING.md` | Repeatable listening and tuning protocol |
 | `docs/STATE_COMPATIBILITY.md` | State schema and parameter migration rules |
 | `docs/RELEASE_CHECKLIST.md` | Signing, packaging and release evidence checklist |
+| `assets/demo/` | Multichannel demo WAV and rendered demonstration video |
+| `scripts/demo/` | Ad-hoc demonstration frame generator and linker |
 | `mockups/` | Concept mockups, including the chosen Concept F reference |
 
 ## Current status

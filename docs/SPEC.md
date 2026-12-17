@@ -105,7 +105,7 @@ contiguous crossover network.
 
 - Input gain, output gain, dry/wet (with delay-aligned dry path)
 - M/S encoding mode: process in L/R or M/S domain
-- FFT spectrum analyser behind the curve (pre/post toggle)
+- Simultaneous pre/post FFT spectrum analyser behind the curve
 - Gain reduction metering per band, shown in display
 - A/B compare, undo/redo
 - Factory presets + user presets on disk
@@ -234,7 +234,7 @@ Benchmark harness (headless, part of the build) must measure and enforce:
 - Solo/mute/bypass per band on hover or in panel
 - Bottom bar: processing mode selector, oversampling indicator, input/output
   gain, dry/wet, L/R-M/S toggle, presets, A/B, undo/redo
-- Resizeable window, default ~1180x680, adaptive control strip
+- Resizeable window, default ~1180x680, adaptive floating band control popup
 
 ## 7. Parameters and state
 
