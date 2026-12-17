@@ -4,6 +4,8 @@
 #include "../../dsp/filters/AnalyticFilterResponse.h"
 #include "BandVisualState.h"
 #include "BandInteractionController.h"
+#include "FrequencyEntryController.h"
+#include "RubberBandSelectionController.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -48,7 +50,7 @@ public:
     void beginRubberBandSelection(juce::Point<float> position, bool additive);
     void updateRubberBandSelection(juce::Point<float> position);
     void endRubberBandSelection();
-    bool rubberBandSelectionActive() const noexcept { return rubberBandActive; }
+    bool rubberBandSelectionActive() const noexcept { return rubberBandSelection.isActive(); }
     juce::TextEditor& numericEntryControl() noexcept { return numericEntry; }
     juce::Rectangle<float> getPlotBounds() const noexcept;
 
@@ -77,8 +79,6 @@ public:
 private:
     using BandStates = std::array<BandVisualState, 32>;
 
-    void drawGrid(juce::Graphics& graphics, juce::Rectangle<float> bounds) const;
-    void drawSpectrum(juce::Graphics& graphics, juce::Rectangle<float> bounds) const;
     std::span<const BandVisualState> collectBandStates(BandStates& states) const;
     void drawBands(juce::Graphics& graphics, juce::Rectangle<float> bounds) const;
     void drawBandCurve(juce::Graphics& graphics,
@@ -118,8 +118,6 @@ private:
     static bool dynamicsVisible(const BandVisualState& band) noexcept;
     static float liveGainDb(const BandVisualState& band) noexcept;
     static double regionPlateauDb(const BandVisualState& band, double frequencyHz, float gainDb) noexcept;
-    static double parseFrequencyText(const juce::String& text) noexcept;
-    static juce::String formatFrequency(float frequencyHz);
     static juce::String routingTag(int routing);
 
     SpectrumAnalyser& analyser;
@@ -133,13 +131,9 @@ private:
     juce::Point<float> dragStartPosition;
     float dragStartFrequencyHz = 1000.0f;
     float dragStartGainDb = 0.0f;
-    bool rubberBandActive = false;
-    bool rubberBandAdditive = false;
-    juce::Point<float> rubberBandStart;
-    juce::Rectangle<float> rubberBandBounds;
+    RubberBandSelectionController rubberBandSelection;
     juce::TextEditor numericEntry;
-    int numericEntryPart = 0;
-    int numericEntryBand = -1;
+    FrequencyEntryController frequencyEntry;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SpectrumDisplayComponent)
 };

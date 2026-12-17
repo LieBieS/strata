@@ -46,9 +46,13 @@ target_sources(Strata
         source/engine/PresetManager.cpp
         source/engine/ProcessorParameterLayout.cpp
         source/ui/StrataLookAndFeel.cpp
+        source/ui/display/FrequencyEntryController.cpp
+        source/ui/display/RubberBandSelectionController.cpp
         source/ui/display/SpectrumDisplayGeometry.cpp
+        source/ui/display/SpectrumDisplayRenderer.cpp
         source/ui/display/SpectrumDisplayComponent.cpp
         source/ui/display/BandContextMenu.cpp
+        source/ui/panels/MultiBandAdjustmentController.cpp
         source/ui/panels/ControlStripComponent.cpp
         source/ui/chrome/HeaderBarComponent.cpp
         source/ui/chrome/BottomBarComponent.cpp
@@ -112,7 +116,10 @@ juce_add_console_app(strata-tests
     NEEDS_CURL FALSE
 )
 
-target_sources(strata-tests PRIVATE tests/audio/strata-tests.cpp)
+target_sources(strata-tests PRIVATE
+    tests/audio/strata-tests.cpp
+    tests/audio/strata-ui-tests.cpp
+)
 target_include_directories(strata-tests PRIVATE
     source
     "${CMAKE_CURRENT_BINARY_DIR}/Strata_artefacts/JuceLibraryCode"

@@ -322,10 +322,11 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 | `source/PluginEditor.*` | Editor composition and top-level layout |
 | `source/dsp/` | Filters, dynamics, saturation, crossover extraction, analyser and delay utilities |
 | `source/engine/` | Band lifecycle, preset management and workflow interfaces |
-| `source/ui/display/` | Spectrum geometry, display rendering, band interaction and context menus |
-| `source/ui/panels/` | Adaptive selected-band control strip |
+| `source/ui/display/` | Spectrum geometry and rendering, frequency entry, band selection and context menus |
+| `source/ui/panels/` | Adaptive selected-band control strip and multi-band adjustment controller |
 | `source/ui/chrome/` | Header, bottom bar and shortcut overlay |
-| `tests/audio/strata-tests.cpp` | Headless DSP, state, workflow and UI unit tests |
+| `tests/audio/strata-tests.cpp` | Headless DSP, state and workflow regression tests |
+| `tests/audio/strata-ui-tests.cpp` | Display, interaction and control-strip regression tests |
 | `tests/perf/strata-bench.cpp` | Performance benchmark harness |
 | `tests/perf/README.md` | Performance scenarios, measurement conventions and platform budget policy |
 | `tests/ui/strata-render.cpp` | Deterministic editor snapshot harness |

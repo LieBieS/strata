@@ -4,6 +4,7 @@
 #include "../display/BandInteractionController.h"
 #include "../display/BandVisualState.h"
 #include "../display/SpectrumDisplayComponent.h"
+#include "MultiBandAdjustmentController.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -42,19 +43,10 @@ public:
     static constexpr int preferredHeight = 120;
 
 private:
-    enum class AdjustmentKind
-    {
-        none,
-        frequency,
-        gain,
-        q
-    };
-
     void setupSlider(juce::Slider& slider, juce::Label& label, const juce::String& text);
     void setupPill(juce::TextButton& button);
-    void captureGesture(AdjustmentKind kind, double controlStartValue);
     void endGesture();
-    void applyAdjustment(AdjustmentKind kind, double value);
+    void applyAdjustment(MultiBandAdjustmentController::Kind kind, double value);
     void applyShape(int shapeIndex);
     void applySlope(double slopeDbPerOctave);
     void applyDynamicsControl(const char* control, double value);
@@ -79,6 +71,7 @@ private:
 
     const BandVisualStateProvider& bandProvider;
     BandInteractionController& interactionController;
+    MultiBandAdjustmentController multiBandAdjuster;
 
     juce::Label identityLabel;
     juce::Label identityDetailLabel;
@@ -126,10 +119,6 @@ private:
 
     bool updatingControls = false;
     int layoutSignature = -1;
-    AdjustmentKind gestureKind = AdjustmentKind::none;
-    double gestureStartControlValue = 0.0;
-    std::array<BandVisualState, 32> gestureStartStates {};
-    std::uint32_t gestureBandMask = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ControlStripComponent)
 };
