@@ -283,6 +283,7 @@ bool testControlStrip()
 
     strata::ControlStripComponent strip(*provider, *controller);
     strip.setSize(900, strata::ControlStripComponent::preferredHeight);
+    strip.setVisible(true);
     strip.refresh();
 
     controller->selectBand(0);
