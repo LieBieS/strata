@@ -244,6 +244,20 @@ Useful focused cases:
 ./build/tests/strata-tests --testcase=interaction-polish
 ```
 
+Run the independent DSP measurement harness:
+
+```sh
+./build/tests/strata-dsp-measurements --output-dir=build/measurements
+```
+
+This writes CSV measurements for the analytic EQ oracle, static dynamics curves, detector timing, reconstruction, Linear Phase latency and saturation aliasing. The measurement contract is documented in [docs/DSP_SPECIFICATION.md](docs/DSP_SPECIFICATION.md).
+
+Run the combined DSP validation gate:
+
+```sh
+scripts/validate-dsp.sh
+```
+
 Run the performance benchmark:
 
 ```sh

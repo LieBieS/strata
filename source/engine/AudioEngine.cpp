@@ -636,10 +636,13 @@ void AudioEngine::captureSidechain(const juce::AudioBuffer<float>* sidechainBuff
             const auto sourceChannel = juce::jmin(channel, sidechainChannels - 1);
             sidechainInputBuffer.copyFrom(channel, 0, *sidechainBuffer, sourceChannel, 0, frame.numSamples);
         }
-
-        sidechainDelayLine.writeBlock(sidechainInputBuffer);
+    }
+    else
+    {
+        sidechainInputBuffer.clear(0, frame.numSamples);
     }
 
+    sidechainDelayLine.writeBlock(sidechainInputBuffer);
 }
 
 void AudioEngine::prepareMainInput(const AudioEngine::ProcessingFrame& frame)

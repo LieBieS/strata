@@ -2018,6 +2018,124 @@ bool testExternalSidechain()
     return true;
 }
 
+bool testExternalSidechainDisconnectLifecycle()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr || ! configureRegionCompressor(*processor, 4.0f)
+        || ! setHostedParameter(*processor, "band0Release", 10.0f)
+        || ! setHostedParameter(*processor, "band0Sidechain", 1.0f))
+    {
+        std::fprintf(stderr, "sidechain-lifecycle: failed to configure processor\n");
+        return false;
+    }
+
+    if (! processor->enableAllBuses() || processor->getChannelCountOfBus(true, 1) != 2)
+    {
+        std::fprintf(stderr, "sidechain-lifecycle: failed to enable stereo sidechain bus\n");
+        return false;
+    }
+
+    processor->prepareToPlay(sampleRate, blockSize);
+
+    constexpr double pi = juce::MathConstants<double>::pi;
+    constexpr double frequencyHz = 316.227766;
+    constexpr double mainAmplitude = 0.01;
+    juce::MidiBuffer midi;
+    int absoluteSample = 0;
+
+    auto fillMain = [&](juce::AudioBuffer<float>& buffer)
+    {
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto value = static_cast<float>(mainAmplitude
+                                                  * std::sin(2.0 * pi * frequencyHz
+                                                             * static_cast<double>(absoluteSample + sample) / sampleRate));
+            buffer.setSample(0, sample, value);
+
+            if (buffer.getNumChannels() > 1)
+                buffer.setSample(1, sample, value);
+        }
+    };
+
+    auto processWithSidechain = [&](float sidechainAmplitude, juce::AudioBuffer<float>& output)
+    {
+        juce::AudioBuffer<float> buffer(4, blockSize);
+        fillMain(buffer);
+
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto value = static_cast<float>(sidechainAmplitude
+                                                  * std::sin(2.0 * pi * frequencyHz
+                                                             * static_cast<double>(absoluteSample + sample) / sampleRate));
+            buffer.setSample(2, sample, value);
+            buffer.setSample(3, sample, value);
+        }
+
+        processor->processBlock(buffer, midi);
+        output.makeCopyOf(buffer, true);
+        absoluteSample += blockSize;
+    };
+
+    auto processWithoutSidechain = [&]
+    {
+        juce::AudioBuffer<float> buffer(2, blockSize);
+        fillMain(buffer);
+        processor->processBlock(buffer, midi);
+        absoluteSample += blockSize;
+    };
+
+    juce::AudioBuffer<float> output(4, blockSize);
+
+    for (int block = 0; block < 12; ++block)
+        processWithSidechain(1.0f, output);
+
+    if (! processor->setChannelLayoutOfBus(true, 1, juce::AudioChannelSet::disabled()))
+    {
+        std::fprintf(stderr, "sidechain-lifecycle: failed to disable sidechain bus\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    for (int block = 0; block < 8; ++block)
+        processWithoutSidechain();
+
+    if (! processor->setChannelLayoutOfBus(true, 1, juce::AudioChannelSet::stereo()))
+    {
+        std::fprintf(stderr, "sidechain-lifecycle: failed to re-enable sidechain bus\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    processWithSidechain(0.0f, output);
+    processor->releaseResources();
+
+    auto inputMeanSquare = 0.0;
+    auto outputMeanSquare = 0.0;
+
+    for (int sample = 0; sample < blockSize; ++sample)
+    {
+        const auto phase = 2.0 * pi * frequencyHz
+                           * static_cast<double>(absoluteSample - blockSize + sample) / sampleRate;
+        const auto input = mainAmplitude * std::sin(phase);
+        const auto outputValue = static_cast<double>(output.getSample(0, sample));
+        inputMeanSquare += input * input;
+        outputMeanSquare += outputValue * outputValue;
+    }
+
+    const auto outputRelativeDb = juce::Decibels::gainToDecibels(std::sqrt(outputMeanSquare / inputMeanSquare), -100.0);
+
+    if (outputRelativeDb < -1.0)
+    {
+        std::fprintf(stderr,
+                     "sidechain-lifecycle: reconnected silent sidechain produced %.3f dB relative output, indicating stale detector input\n",
+                     outputRelativeDb);
+        return false;
+    }
+
+    return true;
+}
+
 bool testDynamicsStateExposure()
 {
     auto processor = makeProcessor();
@@ -4641,6 +4759,7 @@ constexpr TestCase testCases[] = {
     { "point-detector-audition", testPointDetectorAudition },
     { "detector-audition", testDetectorAudition },
     { "external-sidechain", testExternalSidechain },
+    { "sidechain-lifecycle", testExternalSidechainDisconnectLifecycle },
     { "dynamics-state", testDynamicsStateExposure },
     { "display-smoke", testDisplaySmoke },
     { "interaction", testInteractionModel },

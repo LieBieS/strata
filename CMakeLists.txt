@@ -134,6 +134,33 @@ set_target_properties(strata-tests PROPERTIES
 add_dependencies(strata-tests Strata)
 strata_enable_warnings(strata-tests)
 
+juce_add_console_app(strata-dsp-measurements
+    PRODUCT_NAME strata-dsp-measurements
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE
+)
+
+target_sources(strata-dsp-measurements PRIVATE tests/audio/strata-dsp-measurements.cpp)
+target_include_directories(strata-dsp-measurements PRIVATE source tests/audio)
+
+target_link_libraries(strata-dsp-measurements
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags
+)
+
+set_target_properties(strata-dsp-measurements PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests"
+)
+
+strata_enable_warnings(strata-dsp-measurements)
+
 juce_add_console_app(strata-render
     PRODUCT_NAME strata-render
     NEEDS_WEB_BROWSER FALSE
