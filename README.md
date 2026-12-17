@@ -126,6 +126,8 @@ Set `PLUGINVAL_BIN` first when a Windows `pluginval` executable is available. Th
 
 Host behaviour still needs validation in real DAWs. Use the evidence matrix and repeatable sidechain, latency, restore and automation procedures in [docs/HOST_MATRIX.md](docs/HOST_MATRIX.md); automated tests cannot replace host-specific routing checks.
 
+Listening-led preset and DSP tuning should follow the level-matched protocol in [docs/LISTENING_TUNING.md](docs/LISTENING_TUNING.md). No manual listening result is implied by the automated preset regression.
+
 ## Use
 
 Read the full operating guide here: [docs/HOWTO.md](docs/HOWTO.md)
@@ -318,7 +320,7 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 | `source/PluginEditor.*` | Editor composition and top-level layout |
 | `source/dsp/` | Filters, dynamics, saturation, crossover extraction, analyser and delay utilities |
 | `source/engine/` | Band lifecycle, preset management and workflow interfaces |
-| `source/ui/display/` | Spectrum display, band interaction and context menus |
+| `source/ui/display/` | Spectrum geometry, display rendering, band interaction and context menus |
 | `source/ui/panels/` | Adaptive selected-band control strip |
 | `source/ui/chrome/` | Header, bottom bar and shortcut overlay |
 | `tests/audio/strata-tests.cpp` | Headless DSP, state, workflow and UI unit tests |
@@ -327,6 +329,8 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 | `docs/SPEC.md` | Product and engineering specification |
 | `docs/UI-DESIGN.md` | Interaction and visual design specification |
 | `docs/HOWTO.md` | Build, test and operating guide |
+| `docs/HOST_MATRIX.md` | DAW host validation evidence matrix |
+| `docs/LISTENING_TUNING.md` | Repeatable listening and tuning protocol |
 | `mockups/` | Concept mockups, including the chosen Concept F reference |
 
 ## Current status

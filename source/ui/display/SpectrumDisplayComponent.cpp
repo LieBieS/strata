@@ -1,5 +1,6 @@
 #include "SpectrumDisplayComponent.h"
 #include "BandContextMenu.h"
+#include "SpectrumDisplayGeometry.h"
 
 #include <array>
 #include <functional>
@@ -27,11 +28,6 @@ juce::String frequencyLabel(float frequencyHz)
 float curveY(juce::Rectangle<float> bounds, double magnitudeDb)
 {
     return SpectrumDisplayComponent::decibelsToY(static_cast<float>(magnitudeDb), bounds);
-}
-
-float centreFrequency(const strata::BandVisualState& band)
-{
-    return band.isRegion ? std::sqrt(band.lowFrequencyHz * band.highFrequencyHz) : band.frequencyHz;
 }
 
 void drawDashedVertical(juce::Graphics& graphics, float x, float top, float bottom, float dash = 5.0f)
@@ -126,48 +122,36 @@ SpectrumDisplayComponent::SpectrumDisplayComponent(SpectrumAnalyser& analyserToU
 
 float SpectrumDisplayComponent::frequencyToX(float frequencyHz, juce::Rectangle<float> bounds) noexcept
 {
-    const auto frequency = std::clamp(frequencyHz, minimumFrequencyHz, maximumFrequencyHz);
-    const auto position = std::log(frequency / minimumFrequencyHz)
-                          / std::log(maximumFrequencyHz / minimumFrequencyHz);
-    return bounds.getX() + position * bounds.getWidth();
+    return SpectrumDisplayGeometry::frequencyToX(frequencyHz, bounds,
+                                                  minimumFrequencyHz, maximumFrequencyHz);
 }
 
 float SpectrumDisplayComponent::xToFrequency(float x, juce::Rectangle<float> bounds) noexcept
 {
-    const auto position = std::clamp((x - bounds.getX()) / bounds.getWidth(), 0.0f, 1.0f);
-    return minimumFrequencyHz * std::pow(maximumFrequencyHz / minimumFrequencyHz, position);
+    return SpectrumDisplayGeometry::xToFrequency(x, bounds,
+                                                  minimumFrequencyHz, maximumFrequencyHz);
 }
 
 float SpectrumDisplayComponent::decibelsToY(float decibels, juce::Rectangle<float> bounds) noexcept
 {
-    const auto clamped = std::clamp(decibels, -displayRangeDb, displayRangeDb);
-    const auto position = (displayRangeDb - clamped) / (displayRangeDb * 2.0f);
-    return bounds.getY() + position * bounds.getHeight();
+    return SpectrumDisplayGeometry::decibelsToY(decibels, bounds, displayRangeDb);
 }
 
 float SpectrumDisplayComponent::yToDecibels(float y, juce::Rectangle<float> bounds) noexcept
 {
-    const auto position = std::clamp((y - bounds.getY()) / bounds.getHeight(), 0.0f, 1.0f);
-    return displayRangeDb - position * displayRangeDb * 2.0f;
+    return SpectrumDisplayGeometry::yToDecibels(y, bounds, displayRangeDb);
 }
 
 juce::Rectangle<float> SpectrumDisplayComponent::getPlotBounds() const noexcept
 {
-    const auto bounds = getLocalBounds().toFloat();
-    return { bounds.getX() + 40.0f, bounds.getY() + 24.0f,
-             bounds.getRight() - 20.0f, bounds.getBottom() - 40.0f };
+    return SpectrumDisplayGeometry::plotBounds(getLocalBounds().toFloat());
 }
 
 juce::Rectangle<float> SpectrumDisplayComponent::blobBounds(const BandVisualState& band) const noexcept
 {
-    const auto bounds = getPlotBounds();
-    const auto usesGainHandle = band.shape != TPTShape::lowCut
-                                && band.shape != TPTShape::highCut
-                                && band.shape != TPTShape::notch
-                                && band.shape != TPTShape::bandPass;
-    const auto x = frequencyToX(centreFrequency(band), bounds);
-    const auto y = decibelsToY(usesGainHandle ? band.gainDb : 0.0f, bounds);
-    return juce::Rectangle<float>(30.0f, 30.0f).withCentre({ x, y });
+    return SpectrumDisplayGeometry::bandBlobBounds(band, getPlotBounds(),
+                                                    minimumFrequencyHz, maximumFrequencyHz,
+                                                    displayRangeDb);
 }
 
 int SpectrumDisplayComponent::hitTestBand(juce::Point<float> position) const

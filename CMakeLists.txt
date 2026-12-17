@@ -46,6 +46,7 @@ target_sources(Strata
         source/engine/PresetManager.cpp
         source/engine/ProcessorParameterLayout.cpp
         source/ui/StrataLookAndFeel.cpp
+        source/ui/display/SpectrumDisplayGeometry.cpp
         source/ui/display/SpectrumDisplayComponent.cpp
         source/ui/display/BandContextMenu.cpp
         source/ui/panels/ControlStripComponent.cpp
