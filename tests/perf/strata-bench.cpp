@@ -13,7 +13,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
 namespace
 {
-constexpr double sampleRate = 48000.0;
+constexpr double kSampleRate = 48000.0;
 constexpr int blockSize = 512;
 constexpr int channels = 2;
 constexpr double warmUpSeconds = 0.5;
@@ -71,7 +71,7 @@ bool configureBands(juce::AudioProcessor& processor, int activeBands, bool nonFl
 
 double runScenario(juce::AudioProcessor& processor)
 {
-    processor.prepareToPlay(sampleRate, blockSize);
+    processor.prepareToPlay(kSampleRate, blockSize);
 
     juce::AudioBuffer<float> buffer(channels, blockSize);
     juce::MidiBuffer midi;
@@ -81,8 +81,8 @@ double runScenario(juce::AudioProcessor& processor)
         for (int sample = 0; sample < blockSize; ++sample)
             buffer.setSample(channel, sample, random.nextFloat() * 2.0f - 1.0f);
 
-    const auto renderBlocks = static_cast<std::int64_t>((sampleRate * renderSeconds) / blockSize);
-    const auto warmUpBlocks = static_cast<std::int64_t>((sampleRate * warmUpSeconds) / blockSize);
+    const auto renderBlocks = static_cast<std::int64_t>((kSampleRate * renderSeconds) / blockSize);
+    const auto warmUpBlocks = static_cast<std::int64_t>((kSampleRate * warmUpSeconds) / blockSize);
 
     for (std::int64_t block = 0; block < warmUpBlocks; ++block)
         processor.processBlock(buffer, midi);
@@ -183,7 +183,7 @@ bool runCallbackTiming(int activeBands, CallbackTiming& timing)
     if (processor == nullptr || ! configureBands(*processor, activeBands, true))
         return false;
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     juce::AudioBuffer<float> buffer(channels, blockSize);
     juce::MidiBuffer midi;
     juce::Random random(0x71a1);
@@ -217,7 +217,7 @@ bool runCallbackTiming(int activeBands, CallbackTiming& timing)
     timing.p95Ns = percentile(0.95);
     timing.p99Ns = percentile(0.99);
     timing.maxNs = callbackTimesNs.back();
-    timing.blockBudgetNs = static_cast<double>(blockSize) / sampleRate * 1.0e9;
+    timing.blockBudgetNs = static_cast<double>(blockSize) / kSampleRate * 1.0e9;
     timing.overBudgetBlocks = static_cast<std::int64_t>(std::count_if(
         callbackTimesNs.begin(), callbackTimesNs.end(),
         [&timing](double duration) { return duration > timing.blockBudgetNs; }));
@@ -252,7 +252,7 @@ int main(int argc, char* argv[])
     std::printf("scenario=linear_8_regions_medium ns_per_sample=%.3f\n", linear8Medium);
     std::printf("scenario=linear_8_regions_high ns_per_sample=%.3f\n", linear8High);
     std::printf("sample_rate=%.0f block_size=%d channels=%d seconds=%.1f\n",
-                sampleRate, blockSize, channels, renderSeconds);
+                kSampleRate, blockSize, channels, renderSeconds);
     std::printf("flat_32_incremental_cost_ns_per_sample=%.3f\n", flatBandCost);
 
     for (int index = 1; index < argc; ++index)

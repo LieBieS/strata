@@ -16,7 +16,7 @@
 
 namespace
 {
-constexpr double sampleRate = 48000.0;
+constexpr double kSampleRate = 48000.0;
 
 juce::String csv(double value)
 {
@@ -59,7 +59,7 @@ bool runEqMeasurements(const juce::File& outputDirectory)
     for (const auto& testCase : cases)
     {
         strata::TPTShapeFilter filter;
-        filter.prepare(sampleRate);
+        filter.prepare(kSampleRate);
         filter.setParameters(testCase.shape,
                              static_cast<float>(testCase.centreFrequencyHz),
                              static_cast<float>(testCase.q),
@@ -68,14 +68,14 @@ bool runEqMeasurements(const juce::File& outputDirectory)
 
         for (const auto frequencyHz : frequencies)
         {
-            const auto measured = strata::measurement::measureFilterMagnitude(filter, frequencyHz, sampleRate);
+            const auto measured = strata::measurement::measureFilterMagnitude(filter, frequencyHz, kSampleRate);
             const auto expected = strata::analyticShapeMagnitude(testCase.shape,
                                                                   frequencyHz,
                                                                   testCase.centreFrequencyHz,
                                                                   testCase.q,
                                                                   testCase.gainDb,
                                                                   testCase.slopeDbPerOctave,
-                                                                  sampleRate);
+                                                                  kSampleRate);
             const auto expectedDb = strata::measurement::gainToDb(expected);
             const auto measuredDb = strata::measurement::gainToDb(measured);
             const auto errorDb = std::abs(measuredDb - expectedDb);
@@ -139,7 +139,7 @@ bool runDynamicsMeasurements(const juce::File& outputDirectory)
     constexpr double attackMs = 10.0;
     constexpr double releaseMs = 100.0;
     strata::EnvelopeDetector detector;
-    detector.prepare(sampleRate);
+    detector.prepare(kSampleRate);
     detector.setParameters(strata::DetectorMode::peak, attackMs, releaseMs);
 
     auto measuredAttack = -1.0;
@@ -149,7 +149,7 @@ bool runDynamicsMeasurements(const juce::File& outputDirectory)
     {
         if (detector.processSample(1.0f) >= 0.63f)
         {
-            measuredAttack = static_cast<double>(sample) / sampleRate * 1000.0;
+            measuredAttack = static_cast<double>(sample) / kSampleRate * 1000.0;
             break;
         }
     }
@@ -165,7 +165,7 @@ bool runDynamicsMeasurements(const juce::File& outputDirectory)
     {
         if (detector.processSample(0.0f) <= 0.37f)
         {
-            measuredRelease = static_cast<double>(sample) / sampleRate * 1000.0;
+            measuredRelease = static_cast<double>(sample) / kSampleRate * 1000.0;
             break;
         }
     }
@@ -209,9 +209,9 @@ bool runReconstructionMeasurements(const juce::File& outputDirectory)
     };
 
     ReconstructionNetwork network;
-    network.lowBand.prepare(sampleRate);
-    network.midBand.prepare(sampleRate);
-    network.highBand.prepare(sampleRate);
+    network.lowBand.prepare(kSampleRate);
+    network.midBand.prepare(kSampleRate);
+    network.highBand.prepare(kSampleRate);
     network.lowBand.setRange(20.0f, 200.0f, 24, 24);
     network.midBand.setRange(200.0f, 2000.0f, 24, 24);
     network.highBand.setRange(2000.0f, 20000.0f, 24, 24);
@@ -222,7 +222,7 @@ bool runReconstructionMeasurements(const juce::File& outputDirectory)
 
     for (const auto frequencyHz : frequencies)
     {
-        const auto measured = strata::measurement::measureFilterMagnitude(network, frequencyHz, sampleRate);
+        const auto measured = strata::measurement::measureFilterMagnitude(network, frequencyHz, kSampleRate);
         const auto measuredDb = strata::measurement::gainToDb(measured);
         const auto errorDb = std::abs(measuredDb);
         const auto passed = errorDb <= 0.1;
@@ -239,7 +239,7 @@ bool runLinearPhaseMeasurements(const juce::File& outputDirectory)
     constexpr int taps = 2049;
     constexpr int expectedLatency = (taps - 1) / 2 + strata::linearphase::partitionSize;
     strata::LinearPhaseExtractionFilter filter;
-    filter.prepare(sampleRate);
+    filter.prepare(kSampleRate);
     filter.setRangeImmediate(20.0f, 20000.0f, taps);
 
     auto peakValue = 0.0f;
@@ -279,7 +279,7 @@ bool runSaturationMeasurements(const juce::File& outputDirectory)
     for (const auto factor : { 2, 4, 8 })
     {
         strata::BandSaturationProcessor processor;
-        processor.prepare(sampleRate, blockSize);
+        processor.prepare(kSampleRate, blockSize);
         processor.setTargetParameters(strata::SaturationModel::tube, 15.0f, 100.0f, factor, true);
         processor.snapToTargets();
         processor.reset();
@@ -296,7 +296,7 @@ bool runSaturationMeasurements(const juce::File& outputDirectory)
             {
                 const auto absoluteSample = sampleIndex + sample;
                 const auto value = static_cast<float>(0.4 * std::sin(2.0 * pi * inputFrequencyHz
-                                                                     * static_cast<double>(absoluteSample) / sampleRate));
+                                                                     * static_cast<double>(absoluteSample) / kSampleRate));
 
                 for (int channel = 0; channel < channels; ++channel)
                     input.setSample(channel, sample, value);
@@ -310,9 +310,9 @@ bool runSaturationMeasurements(const juce::File& outputDirectory)
         }
 
         const auto fundamental = strata::measurement::magnitudeAtFrequency(measured.data(), measurementSamples,
-                                                                           inputFrequencyHz, sampleRate, 1.0);
+                                                                           inputFrequencyHz, kSampleRate, 1.0);
         const auto alias = strata::measurement::magnitudeAtFrequency(measured.data(), measurementSamples,
-                                                                     aliasFrequencyHz, sampleRate, 1.0);
+                                                                     aliasFrequencyHz, kSampleRate, 1.0);
         const auto aliasRelativeDb = strata::measurement::gainToDb(alias / std::max(1.0e-9, fundamental));
         const auto passed = aliasRelativeDb <= -65.0;
         allPassed = allPassed && passed;
