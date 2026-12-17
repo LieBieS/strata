@@ -963,7 +963,10 @@ juce::AudioProcessorEditor* StrataAudioProcessor::createEditor()
 
 void StrataAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    if (auto xml = parameters.copyState().createXml())
+    auto state = parameters.copyState();
+    state.setProperty("stateVersion", currentStateVersion, nullptr);
+
+    if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
 
@@ -971,7 +974,31 @@ void StrataAudioProcessor::setStateInformation(const void* data, int sizeInBytes
 {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(parameters.state.getType()))
-            applyValueTreeState(juce::ValueTree::fromXml(*xml));
+        {
+            auto state = juce::ValueTree::fromXml(*xml);
+
+            if (migrateStateTree(state))
+                applyValueTreeState(state);
+        }
+}
+
+bool StrataAudioProcessor::migrateStateTree(juce::ValueTree& state)
+{
+    auto version = static_cast<int>(state.getProperty("stateVersion", 0));
+
+    if (version < 0 || version > currentStateVersion)
+        return false;
+
+    while (version < currentStateVersion)
+    {
+        if (version == 0)
+        {
+            state.setProperty("stateVersion", 1, nullptr);
+            version = 1;
+        }
+    }
+
+    return true;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

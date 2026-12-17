@@ -3569,8 +3569,25 @@ bool testStateCompatibility()
         return false;
     }
 
+    auto currentTree = copySavedStateTree(*source);
+
+    if (! currentTree.isValid()
+        || static_cast<int>(currentTree.getProperty("stateVersion", 0)) != 1)
+    {
+        std::fprintf(stderr, "state-compat: saved state has no current schema version\n");
+        return false;
+    }
+
+    currentTree.setProperty("extensionMarker", "preserved", nullptr);
     juce::MemoryBlock state;
-    source->getStateInformation(state);
+
+    if (auto xml = currentTree.createXml())
+        juce::AudioPluginInstance::copyXmlToBinary(*xml, state);
+    else
+    {
+        std::fprintf(stderr, "state-compat: could not serialise current state\n");
+        return false;
+    }
 
     auto target = makeProcessor();
     target->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
@@ -3592,9 +3609,31 @@ bool testStateCompatibility()
         || std::abs(targetWorkflow->getOutputGainDb() + 2.0f) > 0.01f
         || targetWorkflow->isAnalyserPostEnabled()
         || ! targetWorkflow->isBypassed()
-        || ! targetWorkflow->isGainMatchBypassEnabled())
+        || ! targetWorkflow->isGainMatchBypassEnabled()
+        || copySavedStateTree(*target).getProperty("extensionMarker").toString() != "preserved")
     {
         std::fprintf(stderr, "state-compat: current state did not roundtrip\n");
+        return false;
+    }
+
+    auto futureTree = currentTree.createCopy();
+    futureTree.setProperty("stateVersion", 2, nullptr);
+    futureTree.setProperty("inputGain", 12.0f, nullptr);
+    juce::MemoryBlock futureState;
+
+    if (auto xml = futureTree.createXml())
+        juce::AudioPluginInstance::copyXmlToBinary(*xml, futureState);
+    else
+    {
+        std::fprintf(stderr, "state-compat: could not serialise future state\n");
+        return false;
+    }
+
+    target->setStateInformation(futureState.getData(), static_cast<int>(futureState.getSize()));
+
+    if (std::abs(targetWorkflow->getInputGainDb() - 3.0f) > 0.01f)
+    {
+        std::fprintf(stderr, "state-compat: unsupported future state changed current parameters\n");
         return false;
     }
 
@@ -3615,6 +3654,7 @@ bool testStateCompatibility()
             legacyTree.removeChild(child, nullptr);
     }
 
+    legacyTree.removeProperty("stateVersion", nullptr);
     juce::MemoryBlock legacyState;
 
     if (auto xml = legacyTree.createXml())
@@ -3637,7 +3677,8 @@ bool testStateCompatibility()
         || legacyWorkflow->isBypassed()
         || ! legacyWorkflow->isGainMatchBypassEnabled()
         || ! legacyBand.active
-        || std::abs(legacyBand.frequencyHz - 1234.0f) > 0.5f)
+        || std::abs(legacyBand.frequencyHz - 1234.0f) > 0.5f
+        || static_cast<int>(copySavedStateTree(*legacyTarget).getProperty("stateVersion", 0)) != 1)
     {
         std::fprintf(stderr,
                      "state-compat: state with missing new parameters did not restore compatibly "

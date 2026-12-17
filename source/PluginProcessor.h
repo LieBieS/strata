@@ -133,7 +133,10 @@ public:
 
 private:
 
+    static constexpr int currentStateVersion = 1;
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    static bool migrateStateTree(juce::ValueTree& state);
 
     juce::String bandParameterId(int index, const char* suffix) const;
     juce::RangedAudioParameter* bandParameter(int index, const char* suffix);

@@ -23,19 +23,22 @@ if (-not (Test-Path $pluginSource)) {
 }
 
 $artifactRoot = Join-Path $root $OutputDir
-$stageRoot = Join-Path $artifactRoot "stage-windows"
+$stageRoot = Join-Path $artifactRoot ("stage-windows-" + [Guid]::NewGuid().ToString("N"))
 $packageName = "Strata-$version-Windows-VST3"
 $zipPath = Join-Path $artifactRoot "$packageName.zip"
 $checksumPath = "$zipPath.sha256"
 
-if (Test-Path $stageRoot) {
-    Remove-Item $stageRoot -Recurse -Force
+New-Item -ItemType Directory -Force -Path $artifactRoot | Out-Null
+
+if ((Test-Path $zipPath) -or (Test-Path $checksumPath)) {
+    throw "Package output already exists. Move it or choose a new version before packaging: $zipPath"
 }
 
 New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
-Copy-Item -Path $pluginSource -Destination $stageRoot -Recurse
+try {
+    Copy-Item -Path $pluginSource -Destination $stageRoot -Recurse
 
-$installNotes = @"
+    $installNotes = @"
 Strata $version Windows VST3
 
 Installation
@@ -47,18 +50,17 @@ Installation
 
 This is a prototype build. External sidechain routing is host dependent.
 "@
-Set-Content (Join-Path $stageRoot "INSTALL.txt") $installNotes
+    Set-Content (Join-Path $stageRoot "INSTALL.txt") $installNotes
 
-New-Item -ItemType Directory -Force -Path $artifactRoot | Out-Null
-
-if (Test-Path $zipPath) {
-    Remove-Item $zipPath -Force
+    Compress-Archive -Path (Join-Path $stageRoot "*") -DestinationPath $zipPath
+    $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content $checksumPath "$hash  $(Split-Path $zipPath -Leaf)"
 }
-
-Compress-Archive -Path (Join-Path $stageRoot "*") -DestinationPath $zipPath -Force
-$hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content $checksumPath "$hash  $(Split-Path $zipPath -Leaf)"
-Remove-Item $stageRoot -Recurse -Force
+finally {
+    if (Test-Path $stageRoot) {
+        Remove-Item $stageRoot -Recurse -Force
+    }
+}
 
 Write-Host "created $zipPath"
 Write-Host "sha256  $hash"

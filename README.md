@@ -128,6 +128,8 @@ Host behaviour still needs validation in real DAWs. Use the evidence matrix and 
 
 Listening-led preset and DSP tuning should follow the level-matched protocol in [docs/LISTENING_TUNING.md](docs/LISTENING_TUNING.md). No manual listening result is implied by the automated preset regression.
 
+After a macOS Release build, `bash scripts/package-macos.sh` creates a versioned VST3 zip and SHA256 file in `artifacts/`. Neither platform package is signed or notarised by the current CI workflows. Follow [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) before public distribution.
+
 ## Use
 
 Read the full operating guide here: [docs/HOWTO.md](docs/HOWTO.md)
@@ -331,6 +333,8 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 | `docs/HOWTO.md` | Build, test and operating guide |
 | `docs/HOST_MATRIX.md` | DAW host validation evidence matrix |
 | `docs/LISTENING_TUNING.md` | Repeatable listening and tuning protocol |
+| `docs/STATE_COMPATIBILITY.md` | State schema and parameter migration rules |
+| `docs/RELEASE_CHECKLIST.md` | Signing, packaging and release evidence checklist |
 | `mockups/` | Concept mockups, including the chosen Concept F reference |
 
 ## Current status

@@ -1,0 +1,59 @@
+name: macOS validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-package:
+    name: macOS Release
+    runs-on: macos-14
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Run headless tests
+        run: ./build/tests/strata-tests
+
+      - name: Run DSP measurements
+        run: ./build/tests/strata-dsp-measurements --output-dir=build/measurements
+
+      - name: Run performance benchmark
+        run: ./build/tests/strata-bench
+
+      - name: Render editor snapshots
+        run: |
+          mkdir -p build/ui
+          ./build/tests/strata-render build/ui/strata-editor.png
+          ./build/tests/strata-render build/ui/strata-shortcuts.png --shortcuts
+
+      - name: Package macOS VST3
+        run: bash scripts/package-macos.sh
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: strata-macos-vst3
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: Upload validation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: strata-macos-validation
+          path: |
+            build/measurements/*.csv
+            build/ui/*.png
+          if-no-files-found: error
