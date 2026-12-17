@@ -29,7 +29,9 @@ public:
 
     BandModel& getBandModel() noexcept { return bands; }
     const BandModel& getBandModel() const noexcept { return bands; }
-    SpectrumAnalyser& getSpectrumAnalyser() noexcept { return spectrumAnalyser; }
+    SpectrumAnalyser& getSpectrumAnalyser() noexcept { return postSpectrumAnalyser; }
+    SpectrumAnalyser& getPreSpectrumAnalyser() noexcept { return preSpectrumAnalyser; }
+    SpectrumAnalyser& getPostSpectrumAnalyser() noexcept { return postSpectrumAnalyser; }
 
     void updateCachedBandBits(int index,
                               BandParameterKind changedKind = BandParameterKind::none,
@@ -109,7 +111,8 @@ private:
     juce::AudioBuffer<float> dryBuffer;
     juce::AudioBuffer<float> inputBuffer;
     BandModel bands;
-    SpectrumAnalyser spectrumAnalyser;
+    SpectrumAnalyser preSpectrumAnalyser;
+    SpectrumAnalyser postSpectrumAnalyser;
     std::array<PointDynamicsBand, BandModel::maxBands> pointDynamicsBands;
     std::array<RegionDynamicsBand, BandModel::maxBands> regionDynamicsBands;
     std::array<juce::AudioBuffer<float>, BandModel::maxBands> regionBandBuffers;
