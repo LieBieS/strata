@@ -10,13 +10,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test-package:
     name: Windows x64 Release
     runs-on: windows-2022
+    timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Configure
         run: cmake -B build -G "Visual Studio 17 2022" -A x64
@@ -51,25 +58,40 @@ jobs:
         run: |
           & "${{ steps.locate.outputs.measurements }}" "--output-dir=${{ github.workspace }}/build/measurements"
 
+      - name: Audit audio-thread safety
+        shell: bash
+        run: bash scripts/audit-audio-thread.sh
+
       - name: Run performance benchmark
         shell: pwsh
         run: |
           & "${{ steps.locate.outputs.bench }}" --profile-callbacks
+
+      - name: Validate VST3 with pluginval
+        uses: Tracktion/pluginval/validate@37d6a37bc752606c524f7f3febffc73e0945a740
+        with:
+          plugins: build/Strata_artefacts/Release/VST3/Strata.vst3
+          strictness-level: 10
+          args: --skip-gui-tests --timeout-ms 120000
+          pluginval-version: v2.0.0-beta3
+          report-dir: build/pluginval
 
       - name: Package Windows VST3
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
 
       - name: Upload Windows package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: strata-windows-vst3
           path: artifacts/*
           if-no-files-found: error
 
       - name: Upload measurement CSVs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: strata-windows-dsp-measurements
-          path: build/measurements/*.csv
+          path: |
+            build/measurements/*.csv
+            build/pluginval/*.xml
           if-no-files-found: error

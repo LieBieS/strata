@@ -544,7 +544,7 @@ void StrataAudioProcessor::setCurrentProgram(int)
 
 const juce::String StrataAudioProcessor::getProgramName(int)
 {
-    return {};
+    return "Init";
 }
 
 void StrataAudioProcessor::changeProgramName(int, const juce::String&)

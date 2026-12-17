@@ -10,13 +10,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test-package:
     name: macOS Release
     runs-on: macos-14
+    timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -30,8 +37,20 @@ jobs:
       - name: Run DSP measurements
         run: ./build/tests/strata-dsp-measurements --output-dir=build/measurements
 
+      - name: Audit audio-thread safety
+        run: bash scripts/audit-audio-thread.sh
+
       - name: Run performance benchmark
         run: ./build/tests/strata-bench --profile-callbacks
+
+      - name: Validate VST3 with pluginval
+        uses: Tracktion/pluginval/validate@37d6a37bc752606c524f7f3febffc73e0945a740
+        with:
+          plugins: build/Strata_artefacts/Release/VST3/Strata.vst3
+          strictness-level: 10
+          args: --skip-gui-tests --timeout-ms 120000
+          pluginval-version: v2.0.0-beta3
+          report-dir: build/pluginval
 
       - name: Render editor snapshots
         run: |
@@ -43,17 +62,18 @@ jobs:
         run: bash scripts/package-macos.sh
 
       - name: Upload macOS package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: strata-macos-vst3
           path: artifacts/*
           if-no-files-found: error
 
       - name: Upload validation evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: strata-macos-validation
           path: |
             build/measurements/*.csv
+            build/pluginval/*.xml
             build/ui/*.png
           if-no-files-found: error

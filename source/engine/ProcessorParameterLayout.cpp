@@ -3,6 +3,38 @@
 
 namespace strata
 {
+namespace
+{
+class NormalizedBooleanParameter final : public juce::AudioParameterFloat
+{
+public:
+    NormalizedBooleanParameter(const juce::ParameterID& id,
+                               const juce::String& parameterName,
+                               bool defaultValue)
+        : juce::AudioParameterFloat(id, parameterName, juce::NormalisableRange<float>(0.0f, 1.0f),
+                                    defaultValue ? 1.0f : 0.0f)
+    {
+    }
+
+    int getNumSteps() const override { return 2; }
+    bool isDiscrete() const override { return true; }
+    bool isBoolean() const override { return true; }
+
+    juce::String getText(float value, int maximumLength) const override
+    {
+        const auto text = juce::String(value >= 0.5f ? "On" : "Off");
+        return maximumLength > 0 ? text.substring(0, maximumLength) : text;
+    }
+
+    float getValueForText(const juce::String& text) const override
+    {
+        return text.trim().equalsIgnoreCase("on") || text.trim().equalsIgnoreCase("true")
+               || text.trim().getIntValue() != 0
+               ? 1.0f : 0.0f;
+    }
+};
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout createProcessorParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> layout;
@@ -21,13 +53,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createProcessorParameterLayo
     layout.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID("mode", 1), "Processing Mode",
         juce::StringArray { "Minimum Phase", "Linear Phase", "Dynamic Phase" }, 0));
-    layout.push_back(std::make_unique<juce::AudioParameterBool>(
+    layout.push_back(std::make_unique<NormalizedBooleanParameter>(
         juce::ParameterID("msEncode", 1), "M/S Encode", false));
-    layout.push_back(std::make_unique<juce::AudioParameterBool>(
+    layout.push_back(std::make_unique<NormalizedBooleanParameter>(
         juce::ParameterID("analyserPost", 1), "Analyser Post", true));
-    layout.push_back(std::make_unique<juce::AudioParameterBool>(
+    layout.push_back(std::make_unique<NormalizedBooleanParameter>(
         juce::ParameterID("bypass", 1), "Bypass", false));
-    layout.push_back(std::make_unique<juce::AudioParameterBool>(
+    layout.push_back(std::make_unique<NormalizedBooleanParameter>(
         juce::ParameterID("gainMatchBypass", 1), "Gain Match Bypass", true));
     layout.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID("linearPhaseResolution", 1), "Linear Phase Resolution",
@@ -44,7 +76,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createProcessorParameterLayo
         const auto prefix = "band" + juce::String(index);
         const auto name = "Band " + juce::String(index + 1);
 
-        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        layout.push_back(std::make_unique<NormalizedBooleanParameter>(
             juce::ParameterID(prefix + "Active", 1), name + " Active", index == 0));
         layout.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID(prefix + "Frequency", 1), name + " Frequency", bandFrequencyRange, 1000.0f,
@@ -97,7 +129,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createProcessorParameterLayo
         layout.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID(prefix + "Release", 1), name + " Release", releaseRange, 100.0f,
             juce::AudioParameterFloatAttributes().withLabel("ms")));
-        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        layout.push_back(std::make_unique<NormalizedBooleanParameter>(
             juce::ParameterID(prefix + "AutoRelease", 1), name + " Auto Release", false));
         layout.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID(prefix + "Range", 1), name + " Range",
@@ -118,19 +150,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout createProcessorParameterLayo
         layout.push_back(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID(prefix + "Sidechain", 1), name + " Sidechain",
             juce::StringArray { "Internal", "External" }, 0));
-        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        layout.push_back(std::make_unique<NormalizedBooleanParameter>(
             juce::ParameterID(prefix + "Audition", 1), name + " Audition", false));
-        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        layout.push_back(std::make_unique<NormalizedBooleanParameter>(
             juce::ParameterID(prefix + "Mute", 1), name + " Mute", false));
-        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        layout.push_back(std::make_unique<NormalizedBooleanParameter>(
             juce::ParameterID(prefix + "Solo", 1), name + " Solo", false));
-        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        layout.push_back(std::make_unique<NormalizedBooleanParameter>(
             juce::ParameterID(prefix + "Bypass", 1), name + " Bypass", false));
         layout.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID(prefix + "OutputGain", 1), name + " Output Gain", gainRange, 0.0f, gainAttributes));
-        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        layout.push_back(std::make_unique<NormalizedBooleanParameter>(
             juce::ParameterID(prefix + "Limiter", 1), name + " Limiter", false));
-        layout.push_back(std::make_unique<juce::AudioParameterBool>(
+        layout.push_back(std::make_unique<NormalizedBooleanParameter>(
             juce::ParameterID(prefix + "SaturationEnabled", 1), name + " Saturation Enabled", false));
         layout.push_back(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID(prefix + "SaturationModel", 1), name + " Saturation Model",
