@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
 
       - name: Initialise CodeQL
-        uses: github/codeql-action/init@feef5c4de1d9ed7c4f4bda6b03271e8a1ff549e7 # v3.28.18
+        uses: github/codeql-action/init@f35333b910470a5408cb081b68f0701254a7d27b # v3.28.18
         with:
           languages: cpp
           build-mode: manual
@@ -42,6 +42,6 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Analyse
-        uses: github/codeql-action/analyze@feef5c4de1d9ed7c4f4bda6b03271e8a1ff549e7 # v3.28.18
+        uses: github/codeql-action/analyze@f35333b910470a5408cb081b68f0701254a7d27b # v3.28.18
         with:
           category: "/language:cpp"
