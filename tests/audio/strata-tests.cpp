@@ -3868,8 +3868,10 @@ bool testWorkflowUi()
     }
 
     juce::Image image(juce::Image::ARGB, 1100, strata::BottomBarComponent::preferredHeight, true);
-    juce::Graphics graphics(image);
-    bottom.paintEntireComponent(graphics, true);
+    {
+        juce::Graphics graphics(image);
+        bottom.paint(graphics);
+    }
 
     if (image.getPixelAt(550, 24).getAlpha() == 0)
     {
