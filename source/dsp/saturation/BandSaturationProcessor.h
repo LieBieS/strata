@@ -17,11 +17,18 @@ enum class SaturationModel
     tape = 2
 };
 
+// Memoryless nonlinearities used inside the oversampled chain. Keeping the
+// shapers memoryless makes aliasing behaviour dominated by the oversampling
+// design rather than by hidden recursive state, and keeps every model safe
+// to crossfade sample by sample.
 class SaturationWaveshaper
 {
 public:
     static float processSample(SaturationModel model, float input, float driveGain) noexcept
     {
+        // Unity drive is a true bypass. Besides saving work, this avoids
+        // introducing small normalisation or approximation error when the
+        // user has effectively asked for no saturation.
         if (driveGain <= 1.000001f)
             return input;
 
@@ -51,6 +58,10 @@ public:
     }
 
 private:
+    // Rational tanh approximation clamped to its accurate centre region.
+    // It is much cheaper than libm tanh in a per sample oversampled loop,
+    // while the clamp prevents the polynomial denominator behaviour from
+    // becoming the dominant nonlinearity at extreme inputs.
     static float fastTanh(float value) noexcept
     {
         const auto x = std::clamp(value, -3.0f, 3.0f);
@@ -58,12 +69,18 @@ private:
         return x * (27.0f + x2) / (27.0f + 9.0f * x2);
     }
 
+    // Clean adds a small even component to a mostly odd curve. That produces
+    // restrained harmonic enrichment rather than the obviously asymmetric
+    // character of the tube model.
     static float shapeClean(float value) noexcept
     {
         const auto odd = fastTanh(value);
         return odd + 0.055f * odd * odd;
     }
 
+    // Tube uses different positive and negative curvature. The asymmetry is
+    // deliberate: it creates even harmonics associated with single ended
+    // valve stages instead of only the odd harmonics of a symmetric clipper.
     static float shapeTube(float value) noexcept
     {
         return value >= 0.0f
@@ -71,6 +88,9 @@ private:
                : 0.30f * fastTanh(value);
     }
 
+    // Tape is a cubic soft clip saturating at two thirds full scale. The
+    // polynomial is exact below the corner and constant beyond it, avoiding
+    // a discontinuous first derivative at the transition.
     static float shapeTape(float value) noexcept
     {
         constexpr float twoThirds = 2.0f / 3.0f;
@@ -90,6 +110,9 @@ private:
 
 namespace detail
 {
+// Compile time style Kaiser window support. The truncated power series is
+// accurate for the fixed small beta values used here and avoids pulling a
+// special functions dependency into the audio target.
 inline double besselI0(double value) noexcept
 {
     auto sum = 1.0;
@@ -108,6 +131,10 @@ inline double besselI0(double value) noexcept
     return sum;
 }
 
+// Designs a 65 tap Kaiser windowed half band filter. Half band symmetry
+// makes every even coefficient away from centre zero, so only the odd
+// coefficients are stored and multiplied. This roughly halves convolution
+// cost in both interpolation and decimation.
 inline void computeHalfBandCoefficients(std::array<float, 32>& oddCoefficients,
                                         double outputScale) noexcept
 {
@@ -140,6 +167,9 @@ inline void computeHalfBandCoefficients(std::array<float, 32>& oddCoefficients,
 }
 }
 
+// Polyphase half band interpolation stage. Original samples pass through
+// the centre tap phase while intervening samples are reconstructed with the
+// odd coefficient phase; this split is what makes the filter efficient.
 class HalfBandInterpolator
 {
 public:
@@ -194,6 +224,9 @@ private:
     int writePosition = 0;
 };
 
+// Complementary half band decimation stage. Filtering occurs before sample
+// discarding so nonlinear harmonics above the destination Nyquist are
+// attenuated instead of folding directly back into the audible band.
 class HalfBandDecimator
 {
 public:
@@ -250,6 +283,12 @@ private:
     int writePosition = 0;
 };
 
+// Oversampled saturation engine for one band.
+//
+// The processor always compensates paths to the maximum 8x latency even
+// when a lower factor is selected. That fixed total delay lets oversampling
+// quality change without changing host visible latency or losing alignment
+// against unsaturated band material.
 class BandSaturationProcessor
 {
 public:
@@ -325,6 +364,9 @@ public:
                              int factor,
                              bool enabled) noexcept
     {
+        // Waveshaper changes are crossfaded rather than hard switched. The
+        // models can differ substantially at the same input, so an immediate
+        // switch would create a wideband click even when drive is modest.
         if (model != currentModel)
         {
             previousModel = currentModel;
@@ -372,6 +414,9 @@ public:
                                                    numChannels })
                                       : 0;
 
+        // Cascaded half band stages are cheaper and numerically simpler than
+        // one very long 8x resampling filter. Each stage sees a progressively
+        // wider Nyquist margin before the nonlinearity is applied.
         for (int channel = 0; channel < numChannels; ++channel)
         {
             interpolators[static_cast<std::size_t>(channel)][0].processBlock(
@@ -434,6 +479,10 @@ public:
                 rate2Buffer.getReadPointer(channel), baseRateBuffer.getWritePointer(channel), numSamples * 2);
         }
 
+        // Pad the selected factor to the fixed maximum latency. referenceDelay
+        // uses the maximum directly, so saturated, reference and externally
+        // reconstructed delta paths all emerge in one sample aligned time
+        // coordinate regardless of oversampling choice.
         const auto compensationSamples = maximumLatencySamples - latencyForFactor(factor);
         compensationDelay.writeBlock(baseRateBuffer, numSamples);
         compensationDelay.readBlock(compensationSamples, processedOutput, numSamples);
@@ -470,6 +519,9 @@ private:
         return modelCrossfadeBaseSamples * factor;
     }
 
+    // Crossfade length scales with oversampling factor so it represents a
+    // consistent base rate duration even though the nonlinear stage runs at
+    // a higher sample rate.
     float advanceModelCrossfade(int crossfadeLength) noexcept
     {
         if (modelCrossfadePosition >= crossfadeLength)
