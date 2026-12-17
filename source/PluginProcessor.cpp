@@ -51,7 +51,7 @@ StrataAudioProcessor::StrataAudioProcessor(juce::File presetRoot)
       presetManager(std::move(presetRoot)),
       audioEngine(parameterValues)
 {
-    audioEngine.setLatencyChangedCallback([this](int latencySamples) { setLatencySamples(latencySamples); });
+    audioEngine.setLatencyChangedCallback([this](int newLatencySamples) { setLatencySamples(newLatencySamples); });
     parameterValues.inputGainParameter = parameters.getRawParameterValue("inputGain");
     parameterValues.outputGainParameter = parameters.getRawParameterValue("outputGain");
     parameterValues.dryWetParameter = parameters.getRawParameterValue("dryWet");

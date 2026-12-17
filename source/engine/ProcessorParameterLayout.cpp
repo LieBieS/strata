@@ -20,9 +20,9 @@ public:
     bool isDiscrete() const override { return true; }
     bool isBoolean() const override { return true; }
 
-    juce::String getText(float value, int maximumLength) const override
+    juce::String getText(float normalisedValue, int maximumLength) const override
     {
-        const auto text = juce::String(value >= 0.5f ? "On" : "Off");
+        const auto text = juce::String(normalisedValue >= 0.5f ? "On" : "Off");
         return maximumLength > 0 ? text.substring(0, maximumLength) : text;
     }
 
