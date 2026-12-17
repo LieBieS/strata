@@ -25,7 +25,7 @@ class StrataAudioProcessor final : public juce::AudioProcessor,
                                      public strata::WorkflowController
 {
 public:
-    StrataAudioProcessor();
+    explicit StrataAudioProcessor(juce::File presetRoot = {});
     ~StrataAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;

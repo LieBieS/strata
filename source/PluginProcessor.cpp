@@ -3,6 +3,7 @@
 #include "engine/ProcessorParameterLayout.h"
 
 #include <limits>
+#include <utility>
 
 class StateSnapshotUndoableAction final : public juce::UndoableAction
 {
@@ -41,12 +42,13 @@ private:
     bool skipInitialPerform = true;
 };
 
-StrataAudioProcessor::StrataAudioProcessor()
+StrataAudioProcessor::StrataAudioProcessor(juce::File presetRoot)
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout()),
+      presetManager(std::move(presetRoot)),
       audioEngine(parameterValues)
 {
     audioEngine.setLatencyChangedCallback([this](int latencySamples) { setLatencySamples(latencySamples); });

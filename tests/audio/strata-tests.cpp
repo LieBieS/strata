@@ -18,6 +18,7 @@
 #include "ui/chrome/ShortcutOverlayComponent.h"
 #include "engine/PresetManager.h"
 #include "engine/WorkflowController.h"
+#include "PluginProcessor.h"
 
 #include <array>
 #include <atomic>
@@ -3747,6 +3748,72 @@ bool testPresetRoundtrip()
     return true;
 }
 
+bool testFactoryPresetRegression()
+{
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getChildFile("strata-factory-presets-" + juce::String(juce::Random::getSystemRandom().nextInt64()));
+    auto processor = std::make_unique<StrataAudioProcessor>(root);
+    processor->scanPresets();
+
+    const auto& presets = processor->getPresetList();
+    const auto findPreset = [&presets](const juce::String& name) -> const strata::PresetInfo*
+    {
+        for (const auto& preset : presets)
+            if (preset.factory && preset.name == name)
+                return &preset;
+
+        return nullptr;
+    };
+
+    const auto* presence = findPreset("Presence Lift");
+    const auto* lowControl = findPreset("Low Control");
+    const auto* init = findPreset("Init");
+    strata::PresetManager loader(root);
+
+    auto validateValues = [&loader](const strata::PresetInfo* preset,
+                                    const std::vector<std::pair<juce::String, float>>& expected)
+    {
+        if (preset == nullptr)
+            return false;
+
+        juce::ValueTree state;
+
+        if (loader.loadPreset(preset->file, state).failed())
+            return false;
+
+        for (const auto& [parameterId, expectedValue] : expected)
+            if (std::abs(parameterValueFromState(state, parameterId, expectedValue + 1000.0f)
+                         - expectedValue) > 0.02f)
+                return false;
+
+        return true;
+    };
+
+    const auto valid = presets.size() == 3 && init != nullptr
+                       && validateValues(presence, {
+                              { "band0Shape", 2.0f },
+                              { "band0Frequency", 3500.0f },
+                              { "band0Q", 0.8f },
+                              { "band0Gain", 2.2f }
+                          })
+                       && validateValues(lowControl, {
+                              { "band0Type", 1.0f },
+                              { "band0LowFrequency", 70.0f },
+                              { "band0HighFrequency", 240.0f },
+                              { "band0DynamicsMode", 2.0f },
+                              { "band0Threshold", -18.0f },
+                              { "band0Ratio", 2.0f },
+                              { "band0Attack", 8.0f },
+                              { "band0Release", 140.0f }
+                          });
+
+    if (! valid)
+        std::fprintf(stderr, "factory-preset-regression: factory preset inventory or tuning changed unexpectedly\n");
+
+    root.deleteRecursively();
+    return valid;
+}
+
 bool testUndoRedoWorkflow()
 {
     auto processor = makeProcessor();
@@ -4811,6 +4878,7 @@ constexpr TestCase testCases[] = {
     { "mode-switch", testLinearModeSwitch },
     { "state-compat", testStateCompatibility },
     { "preset-roundtrip", testPresetRoundtrip },
+    { "factory-preset-regression", testFactoryPresetRegression },
     { "undo-redo", testUndoRedoWorkflow },
     { "ab-compare", testABCompare },
     { "bypass", testBypass },
