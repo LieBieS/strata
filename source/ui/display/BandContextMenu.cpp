@@ -1,6 +1,7 @@
 #include "BandContextMenu.h"
 #include "../StrataLookAndFeel.h"
 
+#include <array>
 #include <memory>
 
 namespace strata
@@ -29,6 +30,39 @@ constexpr int routingBase = 30;
 constexpr int convert = 100;
 constexpr int remove = 200;
 }
+
+struct ValueMenuAction
+{
+    int base;
+    int count;
+    const char* control;
+};
+
+static constexpr std::array<ValueMenuAction, 7> valueActions {{
+    { menuIds::dynamicsModeBase, 3, "DynamicsMode" },
+    { menuIds::routingBase, 5, "Routing" },
+    { menuIds::detectorBase, 2, "Detector" },
+    { menuIds::lookaheadBase, 5, "Lookahead" },
+    { menuIds::directionBase, 2, "Direction" },
+    { menuIds::sidechainBase, 2, "Sidechain" },
+    { menuIds::oversamplingBase, 3, "SaturationOversampling" }
+}};
+
+struct ToggleMenuAction
+{
+    int id;
+    const char* control;
+    bool BandVisualState::* state;
+};
+
+static constexpr std::array<ToggleMenuAction, 6> toggleActions {{
+    { menuIds::autoRelease, "AutoRelease", &BandVisualState::autoRelease },
+    { menuIds::audition, "Audition", &BandVisualState::audition },
+    { menuIds::mute, "Mute", &BandVisualState::muted },
+    { menuIds::solo, "Solo", &BandVisualState::soloed },
+    { menuIds::bypass, "Bypass", &BandVisualState::bypassed },
+    { menuIds::limiter, "Limiter", &BandVisualState::limiter }
+}};
 
 class MenuSliderComponent final : public juce::PopupMenu::CustomComponent
 {
@@ -240,10 +274,10 @@ bool applyBandContextMenuResult(const BandVisualStateProvider& bandProvider,
         return true;
     }
 
+    const auto band = bandProvider.getVisualBandState(bandIndex);
+
     if (result == menuIds::convert)
     {
-        const auto band = bandProvider.getVisualBandState(bandIndex);
-
         if (band.isRegion)
         {
             interactionController->setBandFrequency(bandIndex, std::sqrt(band.lowFrequencyHz * band.highFrequencyHz));
@@ -266,60 +300,17 @@ bool applyBandContextMenuResult(const BandVisualStateProvider& bandProvider,
         return true;
     }
 
-    if (result >= menuIds::dynamicsModeBase && result < menuIds::dynamicsModeBase + 3)
-    {
-        interactionController->setBandDynamicsControl(bandIndex, "DynamicsMode",
-                                                      static_cast<float>(result - menuIds::dynamicsModeBase));
-        return true;
-    }
-
-    if (result >= menuIds::routingBase && result < menuIds::routingBase + 5)
-    {
-        interactionController->setBandDynamicsControl(bandIndex, "Routing",
-                                                      static_cast<float>(result - menuIds::routingBase));
-        return true;
-    }
-
-    if (result >= menuIds::detectorBase && result < menuIds::detectorBase + 2)
-    {
-        interactionController->setBandDynamicsControl(bandIndex, "Detector",
-                                                      static_cast<float>(result - menuIds::detectorBase));
-        return true;
-    }
-
-    if (result >= menuIds::lookaheadBase && result < menuIds::lookaheadBase + 5)
-    {
-        interactionController->setBandDynamicsControl(bandIndex, "Lookahead",
-                                                      static_cast<float>(result - menuIds::lookaheadBase));
-        return true;
-    }
-
-    if (result >= menuIds::directionBase && result < menuIds::directionBase + 2)
-    {
-        interactionController->setBandDynamicsControl(bandIndex, "Direction",
-                                                      static_cast<float>(result - menuIds::directionBase));
-        return true;
-    }
-
-    if (result >= menuIds::sidechainBase && result < menuIds::sidechainBase + 2)
-    {
-        interactionController->setBandDynamicsControl(bandIndex, "Sidechain",
-                                                      static_cast<float>(result - menuIds::sidechainBase));
-        return true;
-    }
-
-    if (result == menuIds::autoRelease)
-    {
-        const auto band = bandProvider.getVisualBandState(bandIndex);
-        interactionController->setBandDynamicsControl(bandIndex, "AutoRelease",
-                                                      band.autoRelease ? 0.0f : 1.0f);
-        return true;
-    }
+    for (const auto& action : valueActions)
+        if (result >= action.base && result < action.base + action.count)
+        {
+            interactionController->setBandDynamicsControl(bandIndex, action.control,
+                                                          static_cast<float>(result - action.base));
+            return true;
+        }
 
     if (result >= menuIds::saturationModelBase && result < menuIds::saturationModelBase + 3)
     {
         const auto model = result - menuIds::saturationModelBase;
-        const auto band = bandProvider.getVisualBandState(bandIndex);
 
         if (band.saturationEnabled && band.saturationModel == model)
         {
@@ -333,47 +324,13 @@ bool applyBandContextMenuResult(const BandVisualStateProvider& bandProvider,
         return true;
     }
 
-    if (result >= menuIds::oversamplingBase && result < menuIds::oversamplingBase + 3)
-    {
-        interactionController->setBandDynamicsControl(bandIndex, "SaturationOversampling",
-                                                      static_cast<float>(result - menuIds::oversamplingBase));
-        return true;
-    }
-
-    if (result == menuIds::audition)
-    {
-        const auto band = bandProvider.getVisualBandState(bandIndex);
-        interactionController->setBandDynamicsControl(bandIndex, "Audition", band.audition ? 0.0f : 1.0f);
-        return true;
-    }
-
-    if (result == menuIds::mute)
-    {
-        const auto band = bandProvider.getVisualBandState(bandIndex);
-        interactionController->setBandDynamicsControl(bandIndex, "Mute", band.muted ? 0.0f : 1.0f);
-        return true;
-    }
-
-    if (result == menuIds::solo)
-    {
-        const auto band = bandProvider.getVisualBandState(bandIndex);
-        interactionController->setBandDynamicsControl(bandIndex, "Solo", band.soloed ? 0.0f : 1.0f);
-        return true;
-    }
-
-    if (result == menuIds::bypass)
-    {
-        const auto band = bandProvider.getVisualBandState(bandIndex);
-        interactionController->setBandDynamicsControl(bandIndex, "Bypass", band.bypassed ? 0.0f : 1.0f);
-        return true;
-    }
-
-    if (result == menuIds::limiter)
-    {
-        const auto band = bandProvider.getVisualBandState(bandIndex);
-        interactionController->setBandDynamicsControl(bandIndex, "Limiter", band.limiter ? 0.0f : 1.0f);
-        return true;
-    }
+    for (const auto& action : toggleActions)
+        if (result == action.id)
+        {
+            interactionController->setBandDynamicsControl(bandIndex, action.control,
+                                                          band.*(action.state) ? 0.0f : 1.0f);
+            return true;
+        }
 
     return false;
 }
