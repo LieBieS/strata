@@ -546,15 +546,9 @@ bool ControlStripComponent::slopeIsRelevant(TPTShape shape) const
     return shape == TPTShape::lowCut || shape == TPTShape::highCut;
 }
 
-void ControlStripComponent::refresh()
+std::array<juce::Component*, 38> ControlStripComponent::adjustableControls()
 {
-    const auto primary = interactionController.getSelectedBand();
-    const auto selectedCount = countSelectedBands();
-    const auto hasSelection = primary >= 0 && selectedCount > 0;
-
-    updatingControls = true;
-
-    const std::array<juce::Component*, 38> controls {
+    return {
         &shapeSelector, &shapeLabel,
         &frequencySlider, &frequencyLabel,
         &gainSlider, &gainLabel,
@@ -573,29 +567,29 @@ void ControlStripComponent::refresh()
         &routeLabel, &routeButtons[0], &routeButtons[1], &routeButtons[2],
         &outputSlider, &outputLabel
     };
+}
 
-    if (! hasSelection)
+void ControlStripComponent::clearSelectionDisplay(const std::array<juce::Component*, 38>& controls)
+{
+    identityLabel.setText("NO BAND SELECTED", juce::dontSendNotification);
+    identityDetailLabel.setText("", juce::dontSendNotification);
+    modeDetailText = {};
+    shapeSelector.setSelectedItemIndex(-1, juce::dontSendNotification);
+
+    for (auto* component : controls)
+        setControlVisible(*component, false);
+
+    if (layoutSignature != 0)
     {
-        identityLabel.setText("NO BAND SELECTED", juce::dontSendNotification);
-        identityDetailLabel.setText("", juce::dontSendNotification);
-        modeDetailText = {};
-        shapeSelector.setSelectedItemIndex(-1, juce::dontSendNotification);
-
-        for (auto* component : controls)
-            setControlVisible(*component, false);
-
-        if (layoutSignature != 0)
-        {
-            layoutSignature = 0;
-            resized();
-        }
-
-        updatingControls = false;
-        repaint();
-        return;
+        layoutSignature = 0;
+        resized();
     }
+}
 
-    const auto band = bandProvider.getVisualBandState(primary);
+void ControlStripComponent::refreshIdentityAndMode(const BandVisualState& band,
+                                                   int primary,
+                                                   int selectedCount)
+{
     const auto typeName = band.isRegion ? "REGION" : shapeName(band.shape).toUpperCase();
     modeDetailText = band.isRegion ? modeDetailName(band.dynamicsMode) : juce::String();
 
@@ -618,11 +612,14 @@ void ControlStripComponent::refresh()
         identityDetailLabel.setText("RELATIVE / EXACT", juce::dontSendNotification);
         modeDetailText = {};
     }
-    shapeSelector.setSelectedItemIndex(static_cast<int>(band.shape), juce::dontSendNotification);
 
+    shapeSelector.setSelectedItemIndex(static_cast<int>(band.shape), juce::dontSendNotification);
     frequencyLabel.setText(band.isRegion ? "LOW" : "FREQ", juce::dontSendNotification);
     qLabel.setText(band.isRegion ? "HIGH" : "Q", juce::dontSendNotification);
+}
 
+void ControlStripComponent::configureFrequencyAndQControls(const BandVisualState& band)
+{
     if (band.isRegion && qSlider.getMaximum() < 100.0)
     {
         auto edgeRange = juce::NormalisableRange<double>(20.0, 20000.0);
@@ -648,7 +645,10 @@ void ControlStripComponent::refresh()
             return text.retainCharacters("0123456789.-").getDoubleValue();
         };
     }
+}
 
+void ControlStripComponent::updateControlValues(const BandVisualState& band)
+{
     if (! frequencySlider.isMouseButtonDown())
         frequencySlider.setValue(band.isRegion ? band.lowFrequencyHz : band.frequencyHz,
                                  juce::dontSendNotification);
@@ -709,11 +709,14 @@ void ControlStripComponent::refresh()
         driveSlider.setValue(band.saturationDriveDb, juce::dontSendNotification);
     if (! outputSlider.isMouseButtonDown())
         outputSlider.setValue(band.outputGainDb, juce::dontSendNotification);
+}
 
+void ControlStripComponent::updateControlVisibility(const BandVisualState& band)
+{
     const auto dynamicsVisible = band.isRegion && band.dynamicsMode != 0;
     const auto fullVisible = band.isRegion && band.dynamicsMode == 2;
-
     const auto regionStatic = band.isRegion && band.dynamicsMode == 0;
+
     setControlVisible(shapeSelector, ! band.isRegion);
     setControlVisible(shapeLabel, ! band.isRegion);
     setControlVisible(frequencySlider, ! band.isRegion || regionStatic);
@@ -749,7 +752,10 @@ void ControlStripComponent::refresh()
         setControlVisible(button, band.isRegion);
     setControlVisible(outputSlider, true);
     setControlVisible(outputLabel, true);
+}
 
+void ControlStripComponent::updateLayoutForBand(const BandVisualState& band)
+{
     const auto signature = 1
                            | (band.isRegion ? 2 : 0)
                            | (band.dynamicsMode << 2)
@@ -760,6 +766,31 @@ void ControlStripComponent::refresh()
         layoutSignature = signature;
         resized();
     }
+}
+
+void ControlStripComponent::refresh()
+{
+    const auto primary = interactionController.getSelectedBand();
+    const auto selectedCount = countSelectedBands();
+    const auto hasSelection = primary >= 0 && selectedCount > 0;
+    const auto controls = adjustableControls();
+
+    updatingControls = true;
+
+    if (! hasSelection)
+    {
+        clearSelectionDisplay(controls);
+        updatingControls = false;
+        repaint();
+        return;
+    }
+
+    const auto band = bandProvider.getVisualBandState(primary);
+    refreshIdentityAndMode(band, primary, selectedCount);
+    configureFrequencyAndQControls(band);
+    updateControlValues(band);
+    updateControlVisibility(band);
+    updateLayoutForBand(band);
 
     updatingControls = false;
     repaint();

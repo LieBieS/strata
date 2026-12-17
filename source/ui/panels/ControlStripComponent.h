@@ -64,6 +64,13 @@ private:
     void setupDynamicsSlider(juce::Slider& slider, juce::Label& label, const juce::String& text,
                              double minimum, double maximum, double interval, double resetValue);
     int countSelectedBands() const;
+    std::array<juce::Component*, 38> adjustableControls();
+    void clearSelectionDisplay(const std::array<juce::Component*, 38>& controls);
+    void refreshIdentityAndMode(const BandVisualState& band, int primary, int selectedCount);
+    void configureFrequencyAndQControls(const BandVisualState& band);
+    void updateControlValues(const BandVisualState& band);
+    void updateControlVisibility(const BandVisualState& band);
+    void updateLayoutForBand(const BandVisualState& band);
     bool gainIsRelevant(TPTShape shape) const;
     bool slopeIsRelevant(TPTShape shape) const;
     void setControlVisible(juce::Component& component, bool visible);
