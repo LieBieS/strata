@@ -116,6 +116,14 @@ C:\Program Files\Common Files\VST3\
 
 Run `strata-tests.exe` from the `build\tests` output tree before sending the build to someone else. If the tests or plug-in validation fail on Windows, the build is not ready to share.
 
+The repeatable local Windows validation and packaging path is:
+
+```bat
+powershell -ExecutionPolicy Bypass -File scripts\validate-windows.ps1
+```
+
+Set `PLUGINVAL_BIN` first when a Windows `pluginval` executable is available. The script builds, runs the tests, measurements and benchmark, optionally runs `pluginval`, and writes a versioned zip plus SHA256 checksum under `artifacts\`. GitHub Actions also builds and packages Windows x64 artefacts on the `windows-2022` runner through `.github/workflows/windows.yml`.
+
 ## Use
 
 Read the full operating guide here: [docs/HOWTO.md](docs/HOWTO.md)

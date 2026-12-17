@@ -1,0 +1,75 @@
+name: Windows validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-package:
+    name: Windows x64 Release
+    runs-on: windows-2022
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Locate test executables
+        id: locate
+        shell: pwsh
+        run: |
+          function Find-Exe([string]$Name) {
+            $direct = "build/tests/$Name"
+            if (Test-Path $direct) { return (Resolve-Path $direct).Path }
+            $release = "build/tests/Release/$Name"
+            if (Test-Path $release) { return (Resolve-Path $release).Path }
+            $found = Get-ChildItem build -Recurse -Filter $Name | Select-Object -First 1
+            if ($null -eq $found) { throw "missing $Name" }
+            return $found.FullName
+          }
+          echo "tests=$(Find-Exe strata-tests.exe)" >> $env:GITHUB_OUTPUT
+          echo "measurements=$(Find-Exe strata-dsp-measurements.exe)" >> $env:GITHUB_OUTPUT
+          echo "bench=$(Find-Exe strata-bench.exe)" >> $env:GITHUB_OUTPUT
+
+      - name: Run headless tests
+        shell: pwsh
+        run: |
+          & "${{ steps.locate.outputs.tests }}"
+
+      - name: Run DSP measurements
+        shell: pwsh
+        run: |
+          & "${{ steps.locate.outputs.measurements }}" "--output-dir=${{ github.workspace }}/build/measurements"
+
+      - name: Run performance benchmark
+        shell: pwsh
+        run: |
+          & "${{ steps.locate.outputs.bench }}"
+
+      - name: Package Windows VST3
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: strata-windows-vst3
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: Upload measurement CSVs
+        uses: actions/upload-artifact@v4
+        with:
+          name: strata-windows-dsp-measurements
+          path: build/measurements/*.csv
+          if-no-files-found: error
