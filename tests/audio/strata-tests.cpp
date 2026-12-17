@@ -3846,8 +3846,10 @@ bool testWorkflowUi()
     shortcutOverlay.showOverlay();
 
     juce::Image shortcutImage(juce::Image::ARGB, 1180, 730, true);
-    juce::Graphics shortcutGraphics(shortcutImage);
-    shortcutOverlay.paintEntireComponent(shortcutGraphics, true);
+    {
+        juce::Graphics shortcutGraphics(shortcutImage);
+        shortcutOverlay.paint(shortcutGraphics);
+    }
 
     if (shortcutImage.getPixelAt(590, 365).getAlpha() != 255)
     {
