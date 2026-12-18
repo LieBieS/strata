@@ -354,7 +354,8 @@ void AudioEngine::prepare(double sampleRate, int samplesPerBlock, int outputChan
     bypassMixSmoothed.setCurrentAndTargetValue(parameters.bypassParameter->load(std::memory_order_relaxed) >= 0.5f ? 1.0f : 0.0f);
     bypassCompensationSmoothed.setCurrentAndTargetValue(1.0f);
     bands.prepare(sampleRate, samplesPerBlock);
-    spectrumAnalyser.prepare(sampleRate);
+    preSpectrumAnalyser.prepare(sampleRate);
+    postSpectrumAnalyser.prepare(sampleRate);
 
     for (std::size_t index = 0; index < pointDynamicsBands.size(); ++index)
     {
@@ -698,8 +699,7 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
 
     const auto startTime = juce::Time::getHighResolutionTicks();
 
-    if (parameters.analyserPostParameter->load(std::memory_order_relaxed) < 0.5f)
-        spectrumAnalyser.pushSamples(mainBuffer);
+    preSpectrumAnalyser.pushSamples(mainBuffer);
 
     const auto msEncode = parameters.msEncodeParameter->load() >= 0.5f;
 
@@ -765,8 +765,7 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
 
     applyBypassMix(frame);
 
-    if (parameters.analyserPostParameter->load(std::memory_order_relaxed) >= 0.5f)
-        spectrumAnalyser.pushSamples(mainBuffer);
+    postSpectrumAnalyser.pushSamples(mainBuffer);
 
     updateCpuLoadMeasurement(numSamples, startTime);
 }

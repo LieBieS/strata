@@ -253,7 +253,7 @@ void HeaderBarComponent::showOptionsMenu()
     juce::PopupMenu menu;
     menu.addItem(1, "Bypass", true, controller.isBypassed());
     menu.addItem(2, "Gain-match bypass", true, controller.isGainMatchBypassEnabled());
-    menu.addItem(3, "Analyser post", true, controller.isAnalyserPostEnabled());
+    menu.addItem(3, "Emphasise post analyser", true, controller.isAnalyserPostEnabled());
     menu.addSeparator();
     menu.addItem(4, controller.getProcessingModeStatus(), false);
 

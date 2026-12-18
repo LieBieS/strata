@@ -167,5 +167,7 @@ class SpectrumAnalyserProvider
 public:
     virtual ~SpectrumAnalyserProvider() = default;
     virtual SpectrumAnalyser& getSpectrumAnalyser() = 0;
+    virtual SpectrumAnalyser& getPreSpectrumAnalyser() { return getSpectrumAnalyser(); }
+    virtual SpectrumAnalyser& getPostSpectrumAnalyser() { return getSpectrumAnalyser(); }
 };
 }

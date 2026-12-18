@@ -3,7 +3,7 @@
 #include <JuceHeader.h>
 
 #include "ui/display/SpectrumDisplayComponent.h"
-#include "ui/panels/ControlStripComponent.h"
+#include "ui/panels/BandControlPopupComponent.h"
 #include "ui/chrome/HeaderBarComponent.h"
 #include "ui/chrome/BottomBarComponent.h"
 #include "ui/chrome/ShortcutOverlayComponent.h"
@@ -22,11 +22,12 @@ public:
 
 private:
     void timerCallback() override;
+    void updateBandControlPopupVisibility();
     void toggleShortcutOverlay();
 
     strata::HeaderBarComponent headerBar;
     strata::SpectrumDisplayComponent spectrumDisplay;
-    strata::ControlStripComponent controlStrip;
+    strata::BandControlPopupComponent bandControlPopup;
     strata::BottomBarComponent bottomBar;
     strata::ShortcutOverlayComponent shortcutOverlay;
 

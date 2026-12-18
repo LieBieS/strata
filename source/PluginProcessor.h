@@ -57,6 +57,8 @@ public:
     bool isBandActive(int index) const override;
     std::uint32_t activeBandMask() const override;
     strata::SpectrumAnalyser& getSpectrumAnalyser() override;
+    strata::SpectrumAnalyser& getPreSpectrumAnalyser() override;
+    strata::SpectrumAnalyser& getPostSpectrumAnalyser() override;
     int getNumVisualBands() const override;
     strata::BandVisualState getVisualBandState(int index) const override;
     double getVisualSampleRate() const override;

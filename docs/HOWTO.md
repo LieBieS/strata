@@ -58,13 +58,15 @@ The window has four main areas:
 
 1. **Header** - preset browser, A/B comparison, undo, redo, preset menu and
    the options gear.
-2. **Spectrum display** - analyser, composite response, point bands, region
-   strata and band blobs.
-3. **Band strip** - contextual controls for the selected band.
+2. **Spectrum display** - simultaneous input and processed-output analysers,
+   composite response, point bands, region strata and band blobs. The blue
+   trace is the input and the amber trace is the processed output.
+3. **Band popup** - contextual controls for the selected band, floating near
+   the bottom-left of the spectrum display.
 4. **Bottom bar** - processing mode, stereo or mid-side domain, input gain,
    output gain, dry/wet, latency and CPU readouts.
 
-The options gear contains bypass, gain-matched bypass, analyser pre/post,
+The options gear contains bypass, gain-matched bypass, post-analyser emphasis,
 linear-phase resolution, latency, CPU, oversampling guidance and the built-in
 shortcut list.
 
@@ -83,7 +85,7 @@ click outside the panel.
 | Input | Action |
 |---|---|
 | `?` | Show or hide the built-in shortcut list |
-| `Escape` | Close the shortcut list or cancel numeric entry |
+| `Escape` | Close the shortcut list, cancel numeric entry or close the band popup |
 | Double-click empty display | Create a point EQ band |
 | Alt+double-click empty display | Create a region dynamics band |
 | Double-click and drag vertically | Create a band and set gain in one movement |
@@ -137,7 +139,7 @@ Right-click the blob and choose **Shape**. Available shapes are:
 - Band Pass
 
 Cut slopes can be adjusted with Ctrl+wheel over the blob or numerically from
-the selected-band strip when that control is visible.
+the selected-band popup when that control is visible.
 
 ### Make a point band dynamic
 
@@ -154,18 +156,18 @@ Region bands are broad frequency ranges with draggable dashed edges.
 1. Alt+double-click an empty part of the spectrum.
 2. Drag the left and right dashed edges to the required crossover frequencies.
 3. Click either edge readout to type an exact frequency.
-4. Select the blob to expose the region controls in the lower strip.
+4. Select the blob to expose the region controls in the floating band popup.
 
 ### Dynamics modes
 
 Right-click the region blob and choose **Dynamics Mode**, or click the mode
-text in the identity line of the lower strip:
+text in the identity line of the band popup:
 
 - **Off** - static region gain only
 - **DynEQ** - threshold-driven gain movement with signed range
 - **Full Dynamics** - threshold, ratio, attack, release, knee and range
 
-The strip adapts to the selected mode. Full Dynamics shows the complete
+The popup adapts to the selected mode. Full Dynamics shows the complete
 dynamics section and gain-reduction meter. DynEQ collapses the control set to
 the controls needed for dynamic EQ movement.
 
@@ -188,7 +190,7 @@ exposes that bus.
 ## 8. Saturation
 
 Saturation is per band. Select a band and use the **SATURATE** section in the
-lower strip:
+band popup:
 
 - **Tube**
 - **Tape**
@@ -283,7 +285,36 @@ Linear Phase uses convolution crossovers and introduces real, reported
 latency. The resolution can be changed from the gear menu. Dynamic Phase is
 not currently available and is deliberately not presented as a working mode.
 
-## 13. Deterministic visual test
+## 13. Demo assets
+
+`assets/demo/multichannel-ambience-8s.wav` is an eight-second, six-channel
+48 kHz ambience file for surround-minded evaluation and visual tests. Strata
+itself is a stereo or mono plug-in. The file is useful because it has distinct
+low, mid, high and spatial content when folded down or auditioned through a
+multichannel-aware host. Regenerate a deterministic multichannel ambience version
+with:
+
+```sh
+python3 scripts/generate-multichannel-demo.py
+```
+
+The generated file is written back to `assets/demo/multichannel-ambience-8s.wav`
+by default. Pass an output path as the first argument to write it elsewhere.
+
+`assets/demo/strata-demo.mp4` is a short rendered product demonstration. Its
+frame generator and ad-hoc linker live in `scripts/demo/`. They are not part of
+the normal CMake build. After building the repository, the harness can be
+compiled on macOS with:
+
+```sh
+python3 scripts/demo/build-strata-demo-frames.py
+```
+
+Run the resulting binary from the repository root so the default relative demo
+asset path resolves. The first argument is the frame output directory, the
+second is an optional input WAV and the third is an optional frame count.
+
+## 14. Deterministic visual test
 
 The render harness creates the editor offline and writes a PNG snapshot. It
 can use either the built-in synthetic test signal or a recorded WAV file.
@@ -320,7 +351,7 @@ open build/ui/strata-editor-ambient.png
 open mockups/concept-f.png
 ```
 
-## 14. Independent DSP tests
+## 15. Independent DSP tests
 
 Run the complete headless suite:
 
@@ -361,7 +392,7 @@ scripts/audit-audio-thread.sh
 
 A release validation pass should include all four commands.
 
-## 15. Good manual test material
+## 16. Good manual test material
 
 Use programme material that exposes the behaviour you are testing:
 
@@ -375,7 +406,7 @@ Use programme material that exposes the behaviour you are testing:
 For repeatable visual comparisons, use the deterministic render harness rather
 than judging a moving live input.
 
-## 16. Troubleshooting
+## 17. Troubleshooting
 
 ### The analyser is flat or almost empty
 
