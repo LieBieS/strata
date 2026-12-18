@@ -67,6 +67,12 @@ jobs:
         run: |
           & "${{ steps.locate.outputs.bench }}" --profile-callbacks
 
+      - name: Fetch pluginval binary
+        shell: pwsh
+        run: |
+          curl -L -o pluginval-windows.zip "https://github.com/Tracktion/pluginval/releases/download/v2.0.0-beta3/pluginval_Windows.zip"
+          Expand-Archive pluginval-windows.zip -DestinationPath pluginval-bin -Force
+
       - name: Validate VST3 with pluginval
         uses: Tracktion/pluginval/validate@37d6a37bc752606c524f7f3febffc73e0945a740
         with:
@@ -74,6 +80,7 @@ jobs:
           strictness-level: 10
           args: --skip-gui-tests --timeout-ms 120000
           pluginval-version: v2.0.0-beta3
+          pluginval-path: ${{ github.workspace }}/pluginval-bin/pluginval.exe
           report-dir: build/pluginval
 
       - name: Package Windows VST3
