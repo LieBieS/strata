@@ -116,6 +116,20 @@ C:\Program Files\Common Files\VST3\
 
 Run `strata-tests.exe` from the `build\tests` output tree before sending the build to someone else. If the tests or plug-in validation fail on Windows, the build is not ready to share.
 
+The repeatable local Windows validation and packaging path is:
+
+```bat
+powershell -ExecutionPolicy Bypass -File scripts\validate-windows.ps1
+```
+
+Set `PLUGINVAL_BIN` first when a Windows `pluginval` executable is available. The script builds, runs the tests, measurements and benchmark, optionally runs `pluginval`, and writes a versioned zip plus SHA256 checksum under `artifacts\`. GitHub Actions also builds and packages Windows x64 artefacts on the `windows-2022` runner through `.github/workflows/windows.yml`.
+
+Host behaviour still needs validation in real DAWs. Use the evidence matrix and repeatable sidechain, latency, restore and automation procedures in [docs/HOST_MATRIX.md](docs/HOST_MATRIX.md); automated tests cannot replace host-specific routing checks.
+
+Listening-led preset and DSP tuning should follow the level-matched protocol in [docs/LISTENING_TUNING.md](docs/LISTENING_TUNING.md). No manual listening result is implied by the automated preset regression.
+
+After a macOS Release build, `bash scripts/package-macos.sh` creates a versioned VST3 zip and SHA256 file in `artifacts/`. Neither platform package is signed or notarised by the current CI workflows. Follow [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) before public distribution.
+
 ## Use
 
 Read the full operating guide here: [docs/HOWTO.md](docs/HOWTO.md)
@@ -244,6 +258,20 @@ Useful focused cases:
 ./build/tests/strata-tests --testcase=interaction-polish
 ```
 
+Run the independent DSP measurement harness:
+
+```sh
+./build/tests/strata-dsp-measurements --output-dir=build/measurements
+```
+
+This writes CSV measurements for the analytic EQ oracle, static dynamics curves, detector timing, reconstruction, Linear Phase latency and saturation aliasing. The measurement contract is documented in [docs/DSP_SPECIFICATION.md](docs/DSP_SPECIFICATION.md).
+
+Run the combined DSP validation gate:
+
+```sh
+scripts/validate-dsp.sh
+```
+
 Run the performance benchmark:
 
 ```sh
@@ -294,17 +322,23 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 | `source/PluginEditor.*` | Editor composition and top-level layout |
 | `source/dsp/` | Filters, dynamics, saturation, crossover extraction, analyser and delay utilities |
 | `source/engine/` | Band lifecycle, preset management and workflow interfaces |
-| `source/ui/display/` | Spectrum display, band interaction and context menus |
-| `source/ui/panels/` | Adaptive selected-band control strip |
+| `source/ui/display/` | Spectrum geometry and rendering, frequency entry, band selection and context menus |
+| `source/ui/panels/` | Adaptive selected-band control strip and multi-band adjustment controller |
 | `source/ui/chrome/` | Header, bottom bar and shortcut overlay |
-| `tests/audio/strata-tests.cpp` | Headless DSP, state, workflow and UI unit tests |
+| `tests/audio/strata-tests.cpp` | Headless DSP, state and workflow regression tests |
+| `tests/audio/strata-ui-tests.cpp` | Display, interaction and control-strip regression tests |
 | `tests/perf/strata-bench.cpp` | Performance benchmark harness |
+| `tests/perf/README.md` | Performance scenarios, measurement conventions and platform budget policy |
 | `tests/ui/strata-render.cpp` | Deterministic editor snapshot harness |
 | `docs/SPEC.md` | Product and engineering specification |
 | `docs/UI-DESIGN.md` | Interaction and visual design specification |
 | `docs/HOWTO.md` | Build, test and operating guide |
+| `docs/HOST_MATRIX.md` | DAW host validation evidence matrix |
+| `docs/LISTENING_TUNING.md` | Repeatable listening and tuning protocol |
+| `docs/STATE_COMPATIBILITY.md` | State schema and parameter migration rules |
+| `docs/RELEASE_CHECKLIST.md` | Signing, packaging and release evidence checklist |
 | `mockups/` | Concept mockups, including the chosen Concept F reference |
 
 ## Current status
 
-Strata is a working prototype with a broad headless test suite and a deterministic visual harness. It still needs host-by-host validation, Windows packaging and more listening-led tuning before it should be treated as a dependable mixing tool.
+Strata is a working prototype with a broad headless test suite, deterministic visual harness and native package automation. It still needs host-by-host validation, signed public releases, a completed listening programme and broader real-time performance profiling before it should be treated as a dependable mixing tool.

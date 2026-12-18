@@ -53,8 +53,8 @@ void StrataAudioProcessorEditor::toggleShortcutOverlay()
 
 void StrataAudioProcessorEditor::timerCallback()
 {
-    if (auto* processor = dynamic_cast<StrataAudioProcessor*>(getAudioProcessor()))
-        processor->getSpectrumAnalyser().processFifo();
+    if (auto* audioProcessor = dynamic_cast<StrataAudioProcessor*>(getAudioProcessor()))
+        audioProcessor->getSpectrumAnalyser().processFifo();
 
     spectrumDisplay.repaint();
     controlStrip.refresh();

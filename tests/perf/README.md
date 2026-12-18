@@ -16,6 +16,46 @@ seconds after a 0.5 second warm-up. `ns_per_sample` means nanoseconds per
 sample frame, not per channel sample. Band skip-work cost is reported as the
 incremental difference between the zero-band and 32-flat-band scenarios.
 
+The benchmark has no fixed performance pass threshold. CI runs report
+measurements without applying one machine's timing to Windows or another Mac.
+`--profile-callbacks` adds p50, p95, p99, maximum callback time
+and over-budget block count for 5,000 active 32-band blocks. This is a
+diagnostic measurement with clock-call overhead, not a host real-time guarantee.
+
+## Performance matrix
+
+The current short benchmark captures the following configurations:
+
+| Scenario | Bands | Processing |
+|---|---:|---|
+| `zero_bands` | 0 | Minimum Phase, stereo |
+| `flat_32_bands` | 32 | Flat point bands |
+| `active_32_bands` | 32 | Non-flat point bands |
+| `active_8_region_bands` | 8 | Full dynamics regions |
+| `linear_1_region_medium` | 1 | Linear Phase, medium resolution |
+| `linear_8_regions_medium` | 8 | Linear Phase, medium resolution |
+| `linear_8_regions_high` | 8 | Linear Phase, high resolution |
+| callback profile | 32 | Active point bands, callback duration distribution |
+
+The full profiling campaign should additionally record 44.1, 48, 96 and 192
+kHz; block sizes 16, 32, 64, 128, 512 and 1024; 1, 2, 8, 16 and 32 bands;
+region dynamics; saturation at each oversampling factor; Linear Phase tap
+counts; mono, stereo and M/S layouts; and dense parameter automation. Do not
+interpret the current smoke benchmark as covering those dimensions.
+
+## Platform budgets
+
+Record budgets independently for each release compiler, architecture and
+runner class. Do not compare absolute timings across Apple Silicon and x64.
+Promote a budget to a CI failure only after repeated clean-run measurements
+establish a stable baseline and a deliberate regression margin.
+
+| Platform | Architecture | Compiler | Scenario | Budget | Status |
+|---|---|---|---|---:|---|
+| macOS reference | arm64 | Apple Clang | flat 32 incremental | 0.124 ns/frame | Legacy, remeasure |
+| Windows CI | x64 | MSVC | all smoke scenarios | TBD | Report only |
+| macOS CI | runner-dependent | Apple Clang | all smoke scenarios | TBD | Report only |
+
 ## Baselines
 
 | Date | Commit | Configuration | ns/sample frame |

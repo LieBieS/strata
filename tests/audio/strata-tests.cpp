@@ -18,6 +18,8 @@
 #include "ui/chrome/ShortcutOverlayComponent.h"
 #include "engine/PresetManager.h"
 #include "engine/WorkflowController.h"
+#include "strata-ui-tests.h"
+#include "PluginProcessor.h"
 
 #include <array>
 #include <atomic>
@@ -36,7 +38,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
 namespace
 {
-constexpr double sampleRate = 48000.0;
+constexpr double kSampleRate = 48000.0;
 constexpr int blockSize = 512;
 constexpr int channels = 2;
 
@@ -64,7 +66,7 @@ bool testPassthrough()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     juce::AudioBuffer<float> input(channels, blockSize);
     fillDeterministicInput(input);
@@ -164,7 +166,7 @@ bool testGlobalParams()
     }
 
     inputGain->setValueNotifyingHost(rangedInputGain->convertTo0to1(6.0f));
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     juce::AudioBuffer<float> input(channels, blockSize);
     fillDeterministicInput(input);
@@ -228,7 +230,7 @@ bool testBandLifecycle()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     juce::AudioBuffer<float> renderBuffer(channels, blockSize);
     juce::MidiBuffer midi;
@@ -251,7 +253,7 @@ bool testBandLifecycle()
         {
             for (int sample = 0; sample < blockSize; ++sample)
             {
-                const auto timeSeconds = static_cast<double>(firstSampleIndex + static_cast<std::uint64_t>(sample)) / sampleRate;
+                const auto timeSeconds = static_cast<double>(firstSampleIndex + static_cast<std::uint64_t>(sample)) / kSampleRate;
                 const auto value = static_cast<float>(0.5 * std::sin(2.0 * juce::MathConstants<double>::pi * 10.0 * timeSeconds));
 
                 for (int channel = 0; channel < channels; ++channel)
@@ -380,7 +382,7 @@ double measureFilterMagnitude(FilterType& filter, double frequencyHz)
 
     for (int sampleIndex = 0; sampleIndex < totalSamples; ++sampleIndex)
     {
-        const auto phase = 2.0 * pi * frequencyHz * static_cast<double>(sampleIndex) / sampleRate;
+        const auto phase = 2.0 * pi * frequencyHz * static_cast<double>(sampleIndex) / kSampleRate;
         const auto input = std::sin(phase);
         const auto output = filter.processSample(static_cast<float>(input));
 
@@ -419,7 +421,7 @@ bool testTptBell()
     for (const auto& testCase : cases)
     {
         strata::TPTBellFilter filter;
-        filter.prepare(sampleRate);
+        filter.prepare(kSampleRate);
         filter.setParameters(static_cast<float>(testCase.centreFrequencyHz),
                              static_cast<float>(testCase.q),
                              static_cast<float>(testCase.gainDb));
@@ -431,7 +433,7 @@ bool testTptBell()
                                                                  testCase.centreFrequencyHz,
                                                                  testCase.q,
                                                                  testCase.gainDb,
-                                                                 sampleRate);
+                                                                 kSampleRate);
             const auto errorDb = std::abs(juce::Decibels::gainToDecibels(measured)
                                           - juce::Decibels::gainToDecibels(expected));
 
@@ -482,7 +484,7 @@ bool testTptShapes()
     for (const auto& testCase : cases)
     {
         strata::TPTShapeFilter filter;
-        filter.prepare(sampleRate);
+        filter.prepare(kSampleRate);
         filter.setParameters(testCase.shape,
                              static_cast<float>(testCase.centreFrequencyHz),
                              static_cast<float>(testCase.q),
@@ -498,7 +500,7 @@ bool testTptShapes()
                                                                   testCase.q,
                                                                   testCase.gainDb,
                                                                   testCase.slopeDbPerOctave,
-                                                                  sampleRate);
+                                                                  kSampleRate);
             const auto errorDb = std::abs(juce::Decibels::gainToDecibels(measured)
                                           - juce::Decibels::gainToDecibels(expected));
 
@@ -514,7 +516,7 @@ bool testTptShapes()
     }
 
     strata::TPTShapeFilter lowCut;
-    lowCut.prepare(sampleRate);
+    lowCut.prepare(kSampleRate);
     lowCut.setParameters(strata::TPTShape::lowCut, 1000.0f, 0.7071f, 0.0f, 24);
 
     if (juce::Decibels::gainToDecibels(measureFilterMagnitude(lowCut, 20.0)) > -40.0
@@ -525,7 +527,7 @@ bool testTptShapes()
     }
 
     strata::TPTShapeFilter highCut;
-    highCut.prepare(sampleRate);
+    highCut.prepare(kSampleRate);
     highCut.setParameters(strata::TPTShape::highCut, 1000.0f, 0.7071f, 0.0f, 24);
 
     if (std::abs(juce::Decibels::gainToDecibels(measureFilterMagnitude(highCut, 20.0))) > 0.2
@@ -557,7 +559,7 @@ double measureProcessorMagnitude(juce::AudioProcessor& processor, double frequen
         for (int sample = 0; sample < renderBlockSize; ++sample)
         {
             const auto phase = 2.0 * pi * frequencyHz
-                               * static_cast<double>(sampleIndex + sample) / sampleRate;
+                               * static_cast<double>(sampleIndex + sample) / kSampleRate;
             const auto input = static_cast<float>(std::sin(phase) * inputAmplitude);
 
             for (int channel = 0; channel < channels; ++channel)
@@ -573,7 +575,7 @@ double measureProcessorMagnitude(juce::AudioProcessor& processor, double frequen
             if (absoluteSample >= settleSamples)
             {
                 const auto phase = 2.0 * pi * frequencyHz
-                                   * static_cast<double>(absoluteSample) / sampleRate;
+                                   * static_cast<double>(absoluteSample) / kSampleRate;
                 const auto output = static_cast<double>(buffer.getSample(0, sample));
                 sinSum += output * std::sin(phase);
                 cosSum += output * std::cos(phase);
@@ -620,7 +622,7 @@ bool testOneBandEq()
     frequency->setValueNotifyingHost(rangedFrequency->convertTo0to1(1000.0f));
     gain->setValueNotifyingHost(rangedGain->convertTo0to1(6.0f));
     q->setValueNotifyingHost(rangedQ->convertTo0to1(1.4f));
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     const auto centreMagnitude = measureProcessorMagnitude(*processor, 1000.0);
     const auto lowMagnitude = measureProcessorMagnitude(*processor, 20.0);
@@ -661,7 +663,7 @@ bool testProcessorShapes()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     controller->setBandShape(0, strata::TPTShape::highShelf);
     controller->setBandFrequency(0, 2000.0f);
     controller->setBandQ(0, 0.8f);
@@ -676,7 +678,7 @@ bool testProcessorShapes()
                                                              0.8,
                                                              6.0,
                                                              12.0,
-                                                             sampleRate);
+                                                             kSampleRate);
         const auto errorDb = std::abs(juce::Decibels::gainToDecibels(measured)
                                       - juce::Decibels::gainToDecibels(expected));
 
@@ -732,7 +734,7 @@ bool testZipper()
     const auto inputFrequencyHz = static_cast<double>(
         rangedFrequency->convertFrom0to1(frequency->getValue()));
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     constexpr double pi = juce::MathConstants<double>::pi;
     constexpr float inputAmplitude = 0.5f;
@@ -771,7 +773,7 @@ bool testZipper()
         for (int sample = 0; sample < blockSize; ++sample)
         {
             const auto phase = 2.0 * pi * inputFrequencyHz
-                               * static_cast<double>(inputSampleIndex + sample) / sampleRate;
+                               * static_cast<double>(inputSampleIndex + sample) / kSampleRate;
             const auto input = static_cast<float>(std::sin(phase)) * inputAmplitude;
 
             for (int channel = 0; channel < channels; ++channel)
@@ -796,7 +798,7 @@ bool testZipper()
 
                 const auto absoluteSample = inputSampleIndex + sample;
                 const auto phase = 2.0 * pi * inputFrequencyHz
-                                   * static_cast<double>(absoluteSample) / sampleRate;
+                                   * static_cast<double>(absoluteSample) / kSampleRate;
                 const auto input = std::sin(phase) * inputAmplitude;
                 const auto expectedGain = std::pow(10.0, static_cast<double>(expectedCurrentDb) / 20.0);
                 const auto expectedOutput = input * expectedGain;
@@ -840,7 +842,7 @@ bool testAnalyser()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     constexpr double inputFrequencyHz = 1000.0;
     constexpr double pi = juce::MathConstants<double>::pi;
@@ -855,7 +857,7 @@ bool testAnalyser()
         for (int sample = 0; sample < blockSize; ++sample)
         {
             const auto phase = 2.0 * pi * inputFrequencyHz
-                               * static_cast<double>(block * blockSize + sample) / sampleRate;
+                               * static_cast<double>(block * blockSize + sample) / kSampleRate;
             const auto input = static_cast<float>(std::sin(phase)) * 0.5f;
 
             for (int channel = 0; channel < channels; ++channel)
@@ -889,7 +891,7 @@ bool testAnalyser()
     }
 
     const auto peakFrequency = analyser.getBinFrequency(peakBin);
-    const auto binWidth = sampleRate / static_cast<double>(strata::SpectrumAnalyser::fftSize);
+    const auto binWidth = kSampleRate / static_cast<double>(strata::SpectrumAnalyser::fftSize);
     const auto errorHz = std::abs(peakFrequency - inputFrequencyHz);
 
     if (errorHz > binWidth * 0.5)
@@ -902,42 +904,6 @@ bool testAnalyser()
 
     return true;
 }
-
-
-class DisplayTestBandProvider final : public strata::BandVisualStateProvider
-{
-public:
-    explicit DisplayTestBandProvider(bool activeBand, bool regionBand = false)
-        : active(activeBand), region(regionBand)
-    {
-    }
-
-    int getNumVisualBands() const override
-    {
-        return 1;
-    }
-
-    strata::BandVisualState getVisualBandState(int) const override
-    {
-        strata::BandVisualState state;
-        state.active = active;
-        state.frequencyHz = 1000.0f;
-        state.gainDb = 6.0f;
-        state.q = 1.0f;
-        state.isRegion = region;
-        state.lowFrequencyHz = 100.0f;
-        state.highFrequencyHz = 1000.0f;
-        state.dynamicsMode = 2;
-        state.gainReductionDb = -8.0f;
-        return state;
-    }
-
-private:
-    bool active = false;
-    bool region = false;
-};
-
-
 
 
 bool setHostedParameter(juce::AudioProcessor& processor, const char* id, float value)
@@ -982,7 +948,7 @@ bool testRegionComp()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto measured = measureProcessorMagnitude(*processor, 316.227766);
 
     const auto measuredDb = juce::Decibels::gainToDecibels(measured);
@@ -1024,7 +990,7 @@ bool testDynEqRegion()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto measuredDb = juce::Decibels::gainToDecibels(measureProcessorMagnitude(*processor, 316.227766));
     processor->releaseResources();
 
@@ -1048,7 +1014,7 @@ bool testUntouchedPassthrough()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto latency = processor->getLatencySamples();
     constexpr int totalBlocks = 5;
     constexpr int totalSamples = blockSize * totalBlocks;
@@ -1126,9 +1092,9 @@ struct ReconstructionNetwork
 bool testLrReconstruction()
 {
     ReconstructionNetwork network;
-    network.lowBand.prepare(sampleRate);
-    network.midBand.prepare(sampleRate);
-    network.highBand.prepare(sampleRate);
+    network.lowBand.prepare(kSampleRate);
+    network.midBand.prepare(kSampleRate);
+    network.highBand.prepare(kSampleRate);
     network.lowBand.setRange(20.0f, 200.0f, 24, 24);
     network.midBand.setRange(200.0f, 2000.0f, 24, 24);
     network.highBand.setRange(2000.0f, 20000.0f, 24, 24);
@@ -1147,7 +1113,7 @@ bool testLrReconstruction()
     }
 
     strata::RegionExtractionFilter middle;
-    middle.prepare(sampleRate);
+    middle.prepare(kSampleRate);
     middle.setRange(200.0f, 2000.0f, 24, 24);
 
     if (juce::Decibels::gainToDecibels(measureFilterMagnitude(middle, 1000.0)) < -2.0
@@ -1166,7 +1132,7 @@ bool testDetector()
     constexpr auto attackMs = 10.0;
     constexpr auto releaseMs = 100.0;
     strata::EnvelopeDetector detector;
-    detector.prepare(sampleRate);
+    detector.prepare(kSampleRate);
     detector.setParameters(strata::DetectorMode::peak, attackMs, releaseMs);
 
     auto measureAttack = [&]
@@ -1179,7 +1145,7 @@ bool testDetector()
             const auto envelope = detector.processSample(1.0f);
 
             if (envelope >= 0.63f)
-                return static_cast<double>(sample) / sampleRate * 1000.0;
+                return static_cast<double>(sample) / kSampleRate * 1000.0;
         }
 
         return -1.0;
@@ -1197,7 +1163,7 @@ bool testDetector()
             const auto envelope = detector.processSample(0.0f);
 
             if (envelope <= 0.37f)
-                return static_cast<double>(sample) / sampleRate * 1000.0;
+                return static_cast<double>(sample) / kSampleRate * 1000.0;
         }
 
         return -1.0;
@@ -1223,17 +1189,17 @@ double measureDetectorReleaseAfterTone(strata::EnvelopeDetector& detector, doubl
     detector.setParameters(strata::DetectorMode::peak, 0.1, 100.0);
     detector.setAutoRelease(true);
 
-    const auto toneSamples = static_cast<int>(toneSeconds * sampleRate);
+    const auto toneSamples = static_cast<int>(toneSeconds * kSampleRate);
 
     for (int sample = 0; sample < toneSamples; ++sample)
         detector.processSample(1.0f);
 
-    for (int sample = 0; sample < static_cast<int>(sampleRate); ++sample)
+    for (int sample = 0; sample < static_cast<int>(kSampleRate); ++sample)
     {
         const auto envelope = detector.processSample(0.0f);
 
         if (envelope <= 0.37f)
-            return static_cast<double>(sample) / sampleRate * 1000.0;
+            return static_cast<double>(sample) / kSampleRate * 1000.0;
     }
 
     return -1.0;
@@ -1252,7 +1218,7 @@ bool testMSRouting()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto latency = processor->getLatencySamples();
     constexpr int totalBlocks = 5;
     constexpr int totalSamples = totalBlocks * blockSize;
@@ -1262,7 +1228,7 @@ bool testMSRouting()
 
     for (int sampleIndex = 0; sampleIndex < totalSamples; ++sampleIndex)
     {
-        const auto value = static_cast<float>(0.5 * std::sin(2.0 * pi * 316.227766 * sampleIndex / sampleRate));
+        const auto value = static_cast<float>(0.5 * std::sin(2.0 * pi * 316.227766 * sampleIndex / kSampleRate));
         input[0][static_cast<std::size_t>(sampleIndex)] = value;
         input[1][static_cast<std::size_t>(sampleIndex)] = -value;
     }
@@ -1321,7 +1287,7 @@ bool testLatency()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto reportedLatency = processor->getLatencySamples();
 
         if (expectedLatency < 0)
@@ -1374,7 +1340,7 @@ bool testLatency()
 bool testAutoRelease()
 {
     strata::EnvelopeDetector detector;
-    detector.prepare(sampleRate);
+    detector.prepare(kSampleRate);
 
     const auto transientReleaseMs = measureDetectorReleaseAfterTone(detector, 0.010);
     const auto sustainedReleaseMs = measureDetectorReleaseAfterTone(detector, 0.500);
@@ -1543,7 +1509,7 @@ bool testPointDynEq()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto measuredDb = juce::Decibels::gainToDecibels(
             measureProcessorMagnitude(*processor, 1000.0));
         processor->releaseResources();
@@ -1569,7 +1535,7 @@ bool testPointDynEq()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto measuredDb = juce::Decibels::gainToDecibels(
         measureProcessorMagnitude(*processor, 250.0));
     processor->releaseResources();
@@ -1581,7 +1547,7 @@ bool testPointDynEq()
                                        0.7071,
                                        dynamicGainDb,
                                        12.0,
-                                       sampleRate));
+                                       kSampleRate));
 
     if (std::abs(measuredDb - expectedDb) > 0.75)
     {
@@ -1606,7 +1572,7 @@ bool testPointFullDynamics()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto measuredDb = juce::Decibels::gainToDecibels(
         measureProcessorMagnitude(*processor, 1000.0));
     processor->releaseResources();
@@ -1653,7 +1619,7 @@ bool testRegionDirections()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto measuredDb = juce::Decibels::gainToDecibels(
             measureProcessorMagnitude(*processor, 316.227766, testCase.amplitude));
         processor->releaseResources();
@@ -1699,7 +1665,7 @@ bool testPointSolo()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto inBandDb = juce::Decibels::gainToDecibels(
         measureProcessorMagnitude(*processor, 1000.0));
     const auto outOfBandDb = juce::Decibels::gainToDecibels(
@@ -1729,7 +1695,7 @@ bool testRegionBandControls()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto measuredDb = juce::Decibels::gainToDecibels(
             measureProcessorMagnitude(*processor, 316.227766));
         processor->releaseResources();
@@ -1753,7 +1719,7 @@ bool testRegionBandControls()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto measuredDb = juce::Decibels::gainToDecibels(
             measureProcessorMagnitude(*processor, 316.227766));
         processor->releaseResources();
@@ -1776,7 +1742,7 @@ bool testRegionBandControls()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto measuredDb = juce::Decibels::gainToDecibels(
             measureProcessorMagnitude(*processor, 316.227766), -100.0);
         processor->releaseResources();
@@ -1799,7 +1765,7 @@ bool testRegionBandControls()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto inBandDb = juce::Decibels::gainToDecibels(
             measureProcessorMagnitude(*processor, 316.227766));
         const auto outOfBandDb = juce::Decibels::gainToDecibels(
@@ -1833,7 +1799,7 @@ bool testPointBandControls()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto measuredDb = juce::Decibels::gainToDecibels(
             measureProcessorMagnitude(*processor, 1000.0));
         processor->releaseResources();
@@ -1862,7 +1828,7 @@ bool testPointBandControls()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto measuredDb = juce::Decibels::gainToDecibels(
             measureProcessorMagnitude(*processor, 1000.0));
         processor->releaseResources();
@@ -1892,7 +1858,7 @@ bool testPointDetectorAudition()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto inBandDb = juce::Decibels::gainToDecibels(
         measureProcessorMagnitude(*processor, 1000.0));
     const auto outOfBandDb = juce::Decibels::gainToDecibels(
@@ -1922,7 +1888,7 @@ bool testDetectorAudition()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto inBandDb = juce::Decibels::gainToDecibels(
         measureProcessorMagnitude(*processor, 316.227766));
     const auto outOfBandDb = juce::Decibels::gainToDecibels(
@@ -1951,7 +1917,7 @@ double renderExternalSidechainGainDb(float sidechainAmplitude)
     if (! processor->enableAllBuses() || processor->getChannelCountOfBus(true, 1) != 2)
         return 0.0;
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     constexpr double pi = juce::MathConstants<double>::pi;
     constexpr double frequencyHz = 316.227766;
@@ -1970,7 +1936,7 @@ double renderExternalSidechainGainDb(float sidechainAmplitude)
         for (int sample = 0; sample < blockSize; ++sample)
         {
             const auto phase = 2.0 * pi * frequencyHz
-                               * static_cast<double>(absoluteSample + sample) / sampleRate;
+                               * static_cast<double>(absoluteSample + sample) / kSampleRate;
             const auto sine = std::sin(phase);
             buffer.setSample(0, sample, static_cast<float>(sine * mainAmplitude));
             buffer.setSample(1, sample, static_cast<float>(sine * mainAmplitude));
@@ -1985,7 +1951,7 @@ double renderExternalSidechainGainDb(float sidechainAmplitude)
             for (int sample = 0; sample < blockSize; ++sample)
             {
                 const auto phase = 2.0 * pi * frequencyHz
-                                   * static_cast<double>(absoluteSample + sample) / sampleRate;
+                                   * static_cast<double>(absoluteSample + sample) / kSampleRate;
                 const auto output = static_cast<double>(buffer.getSample(0, sample));
                 sinSum += output * std::sin(phase);
                 cosSum += output * std::cos(phase);
@@ -2012,6 +1978,151 @@ bool testExternalSidechain()
         std::fprintf(stderr,
                      "external-sidechain: triggered %.4f dB untriggered %.4f dB\n",
                      triggeredGainDb, untriggeredGainDb);
+        return false;
+    }
+
+    return true;
+}
+
+bool testExternalSidechainDisconnectLifecycle()
+{
+    auto processor = makeProcessor();
+
+    if (processor == nullptr || ! configureRegionCompressor(*processor, 4.0f)
+        || ! setHostedParameter(*processor, "band0Release", 10.0f)
+        || ! setHostedParameter(*processor, "band0Sidechain", 1.0f))
+    {
+        std::fprintf(stderr, "sidechain-lifecycle: failed to configure processor\n");
+        return false;
+    }
+
+    if (! processor->enableAllBuses() || processor->getChannelCountOfBus(true, 1) != 2)
+    {
+        std::fprintf(stderr, "sidechain-lifecycle: failed to enable stereo sidechain bus\n");
+        return false;
+    }
+
+    processor->prepareToPlay(kSampleRate, blockSize);
+
+    constexpr double pi = juce::MathConstants<double>::pi;
+    constexpr double frequencyHz = 316.227766;
+    constexpr double mainAmplitude = 0.01;
+    juce::MidiBuffer midi;
+    int absoluteSample = 0;
+
+    auto fillMain = [&](juce::AudioBuffer<float>& buffer)
+    {
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto value = static_cast<float>(mainAmplitude
+                                                  * std::sin(2.0 * pi * frequencyHz
+                                                             * static_cast<double>(absoluteSample + sample) / kSampleRate));
+            buffer.setSample(0, sample, value);
+
+            if (buffer.getNumChannels() > 1)
+                buffer.setSample(1, sample, value);
+        }
+    };
+
+    auto processWithSidechain = [&](float sidechainAmplitude, juce::AudioBuffer<float>& output)
+    {
+        juce::AudioBuffer<float> buffer(4, blockSize);
+        fillMain(buffer);
+
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto value = static_cast<float>(sidechainAmplitude
+                                                  * std::sin(2.0 * pi * frequencyHz
+                                                             * static_cast<double>(absoluteSample + sample) / kSampleRate));
+            buffer.setSample(2, sample, value);
+            buffer.setSample(3, sample, value);
+        }
+
+        processor->processBlock(buffer, midi);
+        output.makeCopyOf(buffer, true);
+        absoluteSample += blockSize;
+    };
+
+    auto processWithoutSidechain = [&]
+    {
+        juce::AudioBuffer<float> buffer(2, blockSize);
+        fillMain(buffer);
+        processor->processBlock(buffer, midi);
+        absoluteSample += blockSize;
+    };
+
+    juce::AudioBuffer<float> output(4, blockSize);
+
+    for (int block = 0; block < 12; ++block)
+        processWithSidechain(1.0f, output);
+
+    if (! processor->setChannelLayoutOfBus(true, 1, juce::AudioChannelSet::disabled()))
+    {
+        std::fprintf(stderr, "sidechain-lifecycle: failed to disable sidechain bus\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    for (int block = 0; block < 8; ++block)
+        processWithoutSidechain();
+
+    if (! processor->setChannelLayoutOfBus(true, 1, juce::AudioChannelSet::stereo()))
+    {
+        std::fprintf(stderr, "sidechain-lifecycle: failed to re-enable sidechain bus\n");
+        processor->releaseResources();
+        return false;
+    }
+
+    processWithSidechain(0.0f, output);
+    processor->releaseResources();
+
+    auto inputMeanSquare = 0.0;
+    auto outputMeanSquare = 0.0;
+
+    for (int sample = 0; sample < blockSize; ++sample)
+    {
+        const auto phase = 2.0 * pi * frequencyHz
+                           * static_cast<double>(absoluteSample - blockSize + sample) / kSampleRate;
+        const auto input = mainAmplitude * std::sin(phase);
+        const auto outputValue = static_cast<double>(output.getSample(0, sample));
+        inputMeanSquare += input * input;
+        outputMeanSquare += outputValue * outputValue;
+    }
+
+    const auto outputRelativeDb = juce::Decibels::gainToDecibels(std::sqrt(outputMeanSquare / inputMeanSquare), -100.0);
+
+    if (outputRelativeDb < -1.0)
+    {
+        std::fprintf(stderr,
+                     "sidechain-lifecycle: reconnected silent sidechain produced %.3f dB relative output, indicating stale detector input\n",
+                     outputRelativeDb);
+        return false;
+    }
+
+    for (int block = 0; block < 12; ++block)
+        processWithSidechain(1.0f, output);
+
+    auto triggeredOutputMeanSquare = 0.0;
+    auto triggeredInputMeanSquare = 0.0;
+
+    for (int sample = 0; sample < blockSize; ++sample)
+    {
+        const auto phase = 2.0 * pi * frequencyHz
+                           * static_cast<double>(absoluteSample - blockSize + sample) / kSampleRate;
+        const auto input = mainAmplitude * std::sin(phase);
+        const auto outputValue = static_cast<double>(output.getSample(0, sample));
+        triggeredInputMeanSquare += input * input;
+        triggeredOutputMeanSquare += outputValue * outputValue;
+    }
+
+    const auto triggeredRelativeDb = juce::Decibels::gainToDecibels(
+        std::sqrt(triggeredOutputMeanSquare / triggeredInputMeanSquare), -100.0);
+
+    if (triggeredRelativeDb > -12.0)
+    {
+        std::fprintf(stderr,
+                     "sidechain-lifecycle: new source did not trigger compression after reconnect (%.3f dB)\n",
+                     triggeredRelativeDb);
         return false;
     }
 
@@ -2060,392 +2171,6 @@ bool testDynamicsStateExposure()
     return true;
 }
 
-bool testDisplaySmoke()
-{
-    const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
-    strata::SpectrumAnalyser analyser;
-    analyser.prepare(sampleRate);
-    DisplayTestBandProvider emptyProvider(false);
-    DisplayTestBandProvider activeProvider(true);
-    strata::SpectrumDisplayComponent emptyDisplay(analyser, emptyProvider);
-    strata::SpectrumDisplayComponent activeDisplay(analyser, activeProvider);
-    emptyDisplay.setSize(1100, 600);
-    activeDisplay.setSize(1100, 600);
-
-    juce::Image emptyImage(juce::Image::ARGB, 1100, 600, true);
-    juce::Image activeImage(juce::Image::ARGB, 1100, 600, true);
-    {
-        juce::Graphics graphics(emptyImage);
-        emptyDisplay.paint(graphics);
-    }
-    {
-        juce::Graphics graphics(activeImage);
-        activeDisplay.paint(graphics);
-    }
-
-    if (activeImage.getPixelAt(550, 300).getAlpha() == 0)
-    {
-        std::fprintf(stderr, "display-smoke: component did not paint into image\n");
-        return false;
-    }
-
-    auto differentPixels = 0;
-
-    for (int y = 0; y < activeImage.getHeight(); y += 2)
-    {
-        for (int x = 0; x < activeImage.getWidth(); x += 2)
-            if (activeImage.getPixelAt(x, y) != emptyImage.getPixelAt(x, y))
-                ++differentPixels;
-    }
-
-    if (differentPixels < 100)
-    {
-        std::fprintf(stderr, "display-smoke: active band did not visibly change render (%d pixels)\n",
-                     differentPixels);
-        return false;
-    }
-
-    const auto centreDb = strata::SpectrumDisplayComponent::bellMagnitudeDb(1000.0, 1000.0, 1.0, 6.0, sampleRate);
-
-    if (std::abs(centreDb - 6.0) > 0.1)
-    {
-        std::fprintf(stderr, "display-smoke: centre response %.4f dB, expected 6 dB\n", centreDb);
-        return false;
-    }
-
-    DisplayTestBandProvider regionProvider(true, true);
-    strata::SpectrumDisplayComponent regionDisplay(analyser, regionProvider);
-    regionDisplay.setSize(1100, 600);
-    juce::Image regionImage(juce::Image::ARGB, 1100, 600, true);
-    {
-        juce::Graphics graphics(regionImage);
-        regionDisplay.paint(graphics);
-    }
-
-    auto regionDifferentPixels = 0;
-
-    for (int y = 0; y < regionImage.getHeight(); y += 2)
-        for (int x = 0; x < regionImage.getWidth(); x += 2)
-            if (regionImage.getPixelAt(x, y) != emptyImage.getPixelAt(x, y))
-                ++regionDifferentPixels;
-
-    if (regionDifferentPixels < 100)
-    {
-        std::fprintf(stderr, "display-smoke: region band did not visibly change render (%d pixels)\n",
-                     regionDifferentPixels);
-        return false;
-    }
-
-    return true;
-}
-
-
-
-bool testInteractionModel()
-{
-    const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
-    auto processor = makeProcessor();
-
-    if (processor == nullptr)
-    {
-        std::fprintf(stderr, "interaction: failed to create processor\n");
-        return false;
-    }
-
-    auto* controller = dynamic_cast<strata::BandInteractionController*>(processor.get());
-    auto* provider = dynamic_cast<strata::BandVisualStateProvider*>(processor.get());
-    auto* analyserProvider = dynamic_cast<strata::SpectrumAnalyserProvider*>(processor.get());
-
-    if (controller == nullptr || provider == nullptr || analyserProvider == nullptr)
-    {
-        std::fprintf(stderr, "interaction: processor does not expose UI interfaces\n");
-        return false;
-    }
-
-    const auto created = controller->createPointBand(2000.0f, -3.0f);
-
-    if (created < 0)
-    {
-        std::fprintf(stderr, "interaction: failed to create point band\n");
-        return false;
-    }
-
-    auto state = provider->getVisualBandState(created);
-
-    if (! state.active
-        || std::abs(state.frequencyHz - 2000.0f) > 0.5f
-        || std::abs(state.gainDb + 3.0f) > 0.01f)
-    {
-        std::fprintf(stderr,
-                     "interaction: created state active=%d frequency=%.3f gain=%.3f\n",
-                     state.active, state.frequencyHz, state.gainDb);
-        return false;
-    }
-
-    controller->setBandFrequency(created, 1500.0f);
-    controller->setBandGain(created, 4.0f);
-    controller->setBandQ(created, 2.5f);
-    controller->setBandShape(created, strata::TPTShape::highShelf);
-    controller->setBandSlope(created, 24);
-    controller->setBandDynamicRange(created, -6.0f);
-    state = provider->getVisualBandState(created);
-
-    if (std::abs(state.frequencyHz - 1500.0f) > 0.5f
-        || std::abs(state.gainDb - 4.0f) > 0.01f
-        || std::abs(state.q - 2.5f) > 0.01f
-        || state.shape != strata::TPTShape::highShelf
-        || state.slopeDbPerOctave != 24
-        || std::abs(state.dynamicRangeDb + 6.0f) > 0.01f)
-    {
-        std::fprintf(stderr,
-                     "interaction: edited state f=%.3f g=%.3f q=%.3f shape=%d slope=%d range=%.3f\n",
-                     state.frequencyHz, state.gainDb, state.q, static_cast<int>(state.shape),
-                     state.slopeDbPerOctave, state.dynamicRangeDb);
-        return false;
-    }
-
-    analyserProvider->getSpectrumAnalyser().prepare(sampleRate);
-    strata::SpectrumDisplayComponent display(analyserProvider->getSpectrumAnalyser(), *provider, controller);
-    display.setSize(1100, 600);
-    const auto plotBounds = display.getPlotBounds();
-    const auto bandCentre = juce::Point<float>(
-        strata::SpectrumDisplayComponent::frequencyToX(1500.0f, plotBounds),
-        strata::SpectrumDisplayComponent::decibelsToY(4.0f, plotBounds));
-
-    if (display.hitTestBand(bandCentre) != created)
-    {
-        std::fprintf(stderr, "interaction: blob hit test missed created band\n");
-        return false;
-    }
-
-    if (display.hitTestBand(plotBounds.getBottomRight() - juce::Point<float>(2.0f, 2.0f)) != -1)
-    {
-        std::fprintf(stderr, "interaction: empty display hit a band\n");
-        return false;
-    }
-
-    const auto region = controller->createRegionBand(100.0f, 1000.0f);
-
-    if (region < 0)
-    {
-        std::fprintf(stderr, "interaction: failed to create region band\n");
-        return false;
-    }
-
-    auto regionState = provider->getVisualBandState(region);
-
-    if (! regionState.active || ! regionState.isRegion
-        || std::abs(regionState.lowFrequencyHz - 100.0f) > 1.0f
-        || std::abs(regionState.highFrequencyHz - 1000.0f) > 1.0f)
-    {
-        std::fprintf(stderr, "interaction: region state incorrect\n");
-        return false;
-    }
-
-    controller->setBandRegionFrequencies(region, 200.0f, 1600.0f);
-    regionState = provider->getVisualBandState(region);
-
-    if (std::abs(regionState.lowFrequencyHz - 200.0f) > 1.0f
-        || std::abs(regionState.highFrequencyHz - 1600.0f) > 1.0f)
-    {
-        std::fprintf(stderr, "interaction: region edge edit did not reach processor\n");
-        return false;
-    }
-
-    controller->deleteBand(created);
-    state = provider->getVisualBandState(created);
-
-    if (state.active)
-    {
-        std::fprintf(stderr, "interaction: deleted band remained active\n");
-        return false;
-    }
-
-    return true;
-}
-
-
-
-bool testControlStrip()
-{
-    const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
-    auto processor = makeProcessor();
-
-    if (processor == nullptr)
-    {
-        std::fprintf(stderr, "control-strip: failed to create processor\n");
-        return false;
-    }
-
-    auto* controller = dynamic_cast<strata::BandInteractionController*>(processor.get());
-    auto* provider = dynamic_cast<strata::BandVisualStateProvider*>(processor.get());
-
-    if (controller == nullptr || provider == nullptr)
-    {
-        std::fprintf(stderr, "control-strip: processor does not expose UI interfaces\n");
-        return false;
-    }
-
-    strata::ControlStripComponent strip(*provider, *controller);
-    strip.setSize(900, strata::ControlStripComponent::preferredHeight);
-    strip.refresh();
-
-    controller->selectBand(0);
-    strip.gainControl().setValue(4.0, juce::sendNotificationSync);
-
-    if (std::abs(provider->getVisualBandState(0).gainDb - 4.0f) > 0.02f)
-    {
-        std::fprintf(stderr, "control-strip: gain edit did not reach processor (%.4f)\n",
-                     provider->getVisualBandState(0).gainDb);
-        return false;
-    }
-
-    controller->setBandGain(0, -2.0f);
-    strip.refresh();
-
-    if (std::abs(strip.gainControl().getValue() + 2.0) > 0.02)
-    {
-        std::fprintf(stderr, "control-strip: processor edit did not reach strip (%.4f)\n",
-                     strip.gainControl().getValue());
-        return false;
-    }
-
-    const auto second = controller->createPointBand(2000.0f, -3.0f);
-
-    if (second < 0)
-    {
-        std::fprintf(stderr, "control-strip: failed to create second band\n");
-        return false;
-    }
-
-    controller->setBandGain(0, 0.0f);
-    controller->selectBand(second);
-    controller->toggleBandSelection(0);
-
-    if (! controller->isBandSelected(0) || ! controller->isBandSelected(second))
-    {
-        std::fprintf(stderr, "control-strip: multi-selection state incorrect\n");
-        return false;
-    }
-
-    strip.refresh();
-    strip.gainControl().setValue(2.0, juce::sendNotificationSync);
-
-    const auto firstGain = provider->getVisualBandState(0).gainDb;
-    const auto secondGain = provider->getVisualBandState(second).gainDb;
-
-    if (std::abs(firstGain - 2.0f) > 0.03f || std::abs(secondGain + 1.0f) > 0.03f)
-    {
-        std::fprintf(stderr,
-                     "control-strip: relative multi-edit produced %.3f and %.3f, expected 2 and -1\n",
-                     firstGain, secondGain);
-        return false;
-    }
-
-    strip.shapeControl().setSelectedItemIndex(static_cast<int>(strata::TPTShape::highShelf),
-                                               juce::sendNotificationSync);
-
-    if (provider->getVisualBandState(0).shape != strata::TPTShape::highShelf
-        || provider->getVisualBandState(second).shape != strata::TPTShape::highShelf)
-    {
-        std::fprintf(stderr, "control-strip: shape edit did not apply to selection\n");
-        return false;
-    }
-
-    if (strip.thresholdControl().isVisible() || strip.rangeControl().isVisible())
-    {
-        std::fprintf(stderr, "control-strip: point band exposed region-only dynamics controls\n");
-        return false;
-    }
-
-    const auto region = controller->createRegionBand(100.0f, 1000.0f);
-    controller->selectBand(region);
-    strip.refresh();
-
-    if (provider->getVisualBandState(region).dynamicsMode != 2
-        || ! strip.thresholdControl().isVisible())
-    {
-        std::fprintf(stderr, "control-strip: region dynamics controls not visible or not synchronised\n");
-        return false;
-    }
-
-    strip.selectDynamicsMode(0);
-
-    if (provider->getVisualBandState(region).dynamicsMode != 0)
-    {
-        std::fprintf(stderr, "control-strip: off mode pill did not reach processor\n");
-        return false;
-    }
-
-    strip.refresh();
-
-    if (strip.thresholdControl().isVisible())
-    {
-        std::fprintf(stderr, "control-strip: dynamics controls did not collapse when mode is off\n");
-        return false;
-    }
-
-    strip.selectDynamicsMode(2);
-    strip.refresh();
-
-    if (! strip.thresholdControl().isVisible()
-        || provider->getVisualBandState(region).dynamicsMode != 2)
-    {
-        std::fprintf(stderr, "control-strip: full mode selection did not expand dynamics controls\n");
-        return false;
-    }
-
-    strip.thresholdControl().setValue(-18.0, juce::sendNotificationSync);
-    const auto regionState = provider->getVisualBandState(region);
-
-    if (regionState.dynamicsMode != 2 || std::abs(regionState.thresholdDb + 18.0f) > 0.05f)
-    {
-        std::fprintf(stderr, "control-strip: dynamics edit did not reach processor\n");
-        return false;
-    }
-
-    if (strip.frequencyControl().valueFromTextFunction == nullptr
-        || std::abs(strip.frequencyControl().valueFromTextFunction("1.25k") - 1250.0) > 0.01)
-    {
-        std::fprintf(stderr, "control-strip: frequency text parser does not accept exact kHz entry\n");
-        return false;
-    }
-
-    strip.frequencyControl().setValue(200.0, juce::sendNotificationSync);
-    strip.qControl().setValue(1600.0, juce::sendNotificationSync);
-    const auto edgeState = provider->getVisualBandState(region);
-
-    if (std::abs(edgeState.lowFrequencyHz - 200.0f) > 2.0f
-        || std::abs(edgeState.highFrequencyHz - 1600.0f) > 10.0f)
-    {
-        std::fprintf(stderr, "control-strip: numeric edge edit produced %.1f..%.1f Hz\n",
-                     edgeState.lowFrequencyHz, edgeState.highFrequencyHz);
-        return false;
-    }
-
-    controller->setBandDynamicsControl(region, "Threshold", -30.0f);
-    strip.refresh();
-
-    if (std::abs(strip.thresholdControl().getValue() + 30.0) > 0.05)
-    {
-        std::fprintf(stderr, "control-strip: processor dynamics edit did not reach strip\n");
-        return false;
-    }
-
-    juce::Image image(juce::Image::ARGB, 900, strata::ControlStripComponent::preferredHeight, true);
-    juce::Graphics graphics(image);
-    strip.paintEntireComponent(graphics, true);
-
-    if (image.getPixelAt(450, 60).getAlpha() == 0)
-    {
-        std::fprintf(stderr, "control-strip: component did not paint\n");
-        return false;
-    }
-
-    return true;
-}
-
-
 double measureMagnitudeAtFrequency(const float* samples, int numSamples, double frequencyHz)
 {
     constexpr double pi = juce::MathConstants<double>::pi;
@@ -2454,7 +2179,7 @@ double measureMagnitudeAtFrequency(const float* samples, int numSamples, double 
 
     for (int sample = 0; sample < numSamples; ++sample)
     {
-        const auto phase = 2.0 * pi * frequencyHz * static_cast<double>(sample) / sampleRate;
+        const auto phase = 2.0 * pi * frequencyHz * static_cast<double>(sample) / kSampleRate;
         sinSum += static_cast<double>(samples[sample]) * std::sin(phase);
         cosSum += static_cast<double>(samples[sample]) * std::cos(phase);
     }
@@ -2467,7 +2192,7 @@ bool testSaturationLatency()
     for (const auto factor : { 2, 4, 8 })
     {
         strata::BandSaturationProcessor processor;
-        processor.prepare(sampleRate, blockSize);
+        processor.prepare(kSampleRate, blockSize);
         processor.setTargetParameters(strata::SaturationModel::clean, 0.0f, 100.0f, factor, true);
         processor.snapToTargets();
         processor.reset();
@@ -2535,7 +2260,7 @@ bool testSaturationAliasing()
     for (const auto factor : { 2, 4, 8 })
     {
         strata::BandSaturationProcessor processor;
-        processor.prepare(sampleRate, blockSize);
+        processor.prepare(kSampleRate, blockSize);
         processor.setTargetParameters(strata::SaturationModel::tube, 15.0f, 100.0f, factor, true);
         processor.snapToTargets();
         processor.reset();
@@ -2551,7 +2276,7 @@ bool testSaturationAliasing()
             {
                 const auto absoluteSample = sampleIndex + sample;
                 const auto value = static_cast<float>(0.4 * std::sin(2.0 * pi * inputFrequencyHz
-                                                                     * static_cast<double>(absoluteSample) / sampleRate));
+                                                                     * static_cast<double>(absoluteSample) / kSampleRate));
 
                 for (int channel = 0; channel < channels; ++channel)
                     input.setSample(channel, sample, value);
@@ -2594,7 +2319,7 @@ bool testSaturationModels()
         for (int sample = 0; sample < numSamples; ++sample)
         {
             const auto input = static_cast<float>(0.5 * std::sin(2.0 * pi * inputFrequencyHz
-                                                                 * static_cast<double>(sample) / sampleRate));
+                                                                 * static_cast<double>(sample) / kSampleRate));
             output[static_cast<std::size_t>(sample)] = strata::SaturationWaveshaper::processSample(model, input, driveGain);
         }
 
@@ -2645,7 +2370,7 @@ bool testSaturationIntegration()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     if (processor->getLatencySamples() != strata::BandSaturationProcessor::maximumLatencySamples)
     {
@@ -2669,7 +2394,7 @@ bool testSaturationIntegration()
         for (int sample = 0; sample < blockSize; ++sample)
         {
             const auto value = static_cast<float>(0.35 * std::sin(2.0 * pi * inputFrequencyHz
-                                                                  * static_cast<double>(sampleIndex + sample) / sampleRate));
+                                                                  * static_cast<double>(sampleIndex + sample) / kSampleRate));
 
             for (int channel = 0; channel < channels; ++channel)
                 buffer.setSample(channel, sample, value);
@@ -2714,7 +2439,7 @@ bool testSaturationRateLatency()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto reportedLatency = processor->getLatencySamples();
 
         if (expectedLatency < 0)
@@ -2780,7 +2505,7 @@ bool testSaturationBypass()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     if (processor->getLatencySamples() != 0)
     {
@@ -2843,7 +2568,7 @@ double measureLinearMagnitude(LinearExtractionAdapter& adapter, double frequency
 
     for (int sampleIndex = 0; sampleIndex < totalSamples; ++sampleIndex)
     {
-        const auto phase = 2.0 * pi * frequencyHz * static_cast<double>(sampleIndex) / sampleRate;
+        const auto phase = 2.0 * pi * frequencyHz * static_cast<double>(sampleIndex) / kSampleRate;
         const auto output = adapter.processSample(static_cast<float>(std::sin(phase)));
 
         if (sampleIndex >= measurementStart)
@@ -2862,15 +2587,15 @@ bool testLinearPhaseFir()
 {
     constexpr int taps = 2049;
     constexpr int expectedLatency = (taps - 1) / 2 + strata::linearphase::partitionSize;
-    LinearExtractionAdapter fullRange;
-    fullRange.prepare(sampleRate, 20.0f, 20000.0f, taps);
+    auto fullRange = std::make_unique<LinearExtractionAdapter>();
+    fullRange->prepare(kSampleRate, 20.0f, 20000.0f, taps);
 
     auto peakValue = 0.0f;
     auto peakIndex = -1;
 
     for (int sample = 0; sample < 4096; ++sample)
     {
-        const auto output = fullRange.processSample(sample == 0 ? 1.0f : 0.0f);
+        const auto output = fullRange->processSample(sample == 0 ? 1.0f : 0.0f);
 
         if (std::abs(output) > peakValue)
         {
@@ -2886,11 +2611,11 @@ bool testLinearPhaseFir()
         return false;
     }
 
-    LinearExtractionAdapter middle;
-    middle.prepare(sampleRate, 200.0f, 2000.0f, taps);
-    const auto passband = measureLinearMagnitude(middle, 1000.0);
-    const auto lowStop = measureLinearMagnitude(middle, 20.0);
-    const auto highStop = measureLinearMagnitude(middle, 20000.0);
+    auto middle = std::make_unique<LinearExtractionAdapter>();
+    middle->prepare(kSampleRate, 200.0f, 2000.0f, taps);
+    const auto passband = measureLinearMagnitude(*middle, 1000.0);
+    const auto lowStop = measureLinearMagnitude(*middle, 20.0);
+    const auto highStop = measureLinearMagnitude(*middle, 20000.0);
     const auto passbandDb = juce::Decibels::gainToDecibels(passband);
     const auto lowStopDb = juce::Decibels::gainToDecibels(lowStop);
     const auto highStopDb = juce::Decibels::gainToDecibels(highStop);
@@ -2903,20 +2628,20 @@ bool testLinearPhaseFir()
         return false;
     }
 
-    middle.reset();
+    middle->reset();
     constexpr double testFrequencyHz = 1000.0;
     constexpr double pi = juce::MathConstants<double>::pi;
     auto maximumPhaseError = 0.0;
 
     for (int sample = 0; sample < 12288; ++sample)
     {
-        const auto phase = 2.0 * pi * testFrequencyHz * static_cast<double>(sample) / sampleRate;
-        const auto output = middle.processSample(static_cast<float>(std::sin(phase)));
+        const auto phase = 2.0 * pi * testFrequencyHz * static_cast<double>(sample) / kSampleRate;
+        const auto output = middle->processSample(static_cast<float>(std::sin(phase)));
 
         if (sample >= 8192)
         {
             const auto delayedPhase = 2.0 * pi * testFrequencyHz
-                                      * static_cast<double>(sample - expectedLatency) / sampleRate;
+                                      * static_cast<double>(sample - expectedLatency) / kSampleRate;
             maximumPhaseError = std::max(maximumPhaseError,
                                          std::abs(static_cast<double>(output) - std::sin(delayedPhase)));
         }
@@ -2936,12 +2661,12 @@ bool testLinearPhaseReconstruction()
 {
     constexpr int taps = 1025;
     constexpr int latency = (taps - 1) / 2 + strata::linearphase::partitionSize;
-    LinearExtractionAdapter low;
-    LinearExtractionAdapter middle;
-    LinearExtractionAdapter high;
-    low.prepare(sampleRate, 20.0f, 200.0f, taps);
-    middle.prepare(sampleRate, 200.0f, 2000.0f, taps);
-    high.prepare(sampleRate, 2000.0f, 20000.0f, taps);
+    auto low = std::make_unique<LinearExtractionAdapter>();
+    auto middle = std::make_unique<LinearExtractionAdapter>();
+    auto high = std::make_unique<LinearExtractionAdapter>();
+    low->prepare(kSampleRate, 20.0f, 200.0f, taps);
+    middle->prepare(kSampleRate, 200.0f, 2000.0f, taps);
+    high->prepare(kSampleRate, 2000.0f, 20000.0f, taps);
 
     constexpr int totalSamples = 8192;
     std::vector<float> input(static_cast<std::size_t>(totalSamples));
@@ -2956,9 +2681,9 @@ bool testLinearPhaseReconstruction()
     for (int sample = 0; sample < totalSamples; ++sample)
     {
         const auto x = input[static_cast<std::size_t>(sample)];
-        const auto lowBand = low.processSample(x);
-        const auto midBand = middle.processSample(x);
-        const auto highBand = high.processSample(x);
+        const auto lowBand = low->processSample(x);
+        const auto midBand = middle->processSample(x);
+        const auto highBand = high->processSample(x);
         const auto delayedInput = sample >= latency ? input[static_cast<std::size_t>(sample - latency)] : 0.0f;
         const auto residue = delayedInput - lowBand - midBand - highBand;
         const auto reconstructed = lowBand + midBand + highBand + residue;
@@ -2974,20 +2699,20 @@ bool testLinearPhaseReconstruction()
 
     std::vector<float> sineInput(static_cast<std::size_t>(totalSamples));
     std::vector<float> reconstructedOutput(static_cast<std::size_t>(totalSamples));
-    low.reset();
-    middle.reset();
-    high.reset();
+    low->reset();
+    middle->reset();
+    high->reset();
 
     for (int sample = 0; sample < totalSamples; ++sample)
     {
         const auto value = static_cast<float>(0.35 * std::sin(2.0 * juce::MathConstants<double>::pi
-                                                              * 1000.0 * static_cast<double>(sample) / sampleRate)
+                                                              * 1000.0 * static_cast<double>(sample) / kSampleRate)
                                               + 0.2 * std::sin(2.0 * juce::MathConstants<double>::pi
-                                                               * 100.0 * static_cast<double>(sample) / sampleRate));
+                                                               * 100.0 * static_cast<double>(sample) / kSampleRate));
         sineInput[static_cast<std::size_t>(sample)] = value;
-        const auto lowBand = low.processSample(value);
-        const auto midBand = middle.processSample(value);
-        const auto highBand = high.processSample(value);
+        const auto lowBand = low->processSample(value);
+        const auto midBand = middle->processSample(value);
+        const auto highBand = high->processSample(value);
         const auto delayedInput = sample >= latency ? sineInput[static_cast<std::size_t>(sample - latency)] : 0.0f;
         reconstructedOutput[static_cast<std::size_t>(sample)] = lowBand + midBand + highBand
                                                                 + (delayedInput - lowBand - midBand - highBand);
@@ -3033,7 +2758,7 @@ bool testLinearPhaseMode()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto reportedLatency = processor->getLatencySamples();
     constexpr int expectedLatency = (1025 - 1) / 2 + strata::linearphase::partitionSize;
 
@@ -3100,7 +2825,7 @@ bool testLinearPhaseFrequencyZipper()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     juce::AudioBuffer<float> buffer(channels, blockSize);
     juce::MidiBuffer midi;
     auto maximumSecondDifference = 0.0f;
@@ -3121,7 +2846,7 @@ bool testLinearPhaseFrequencyZipper()
         for (int sample = 0; sample < blockSize; ++sample)
         {
             const auto phase = 2.0 * juce::MathConstants<double>::pi * 500.0
-                               * static_cast<double>(inputSampleIndex + sample) / sampleRate;
+                               * static_cast<double>(inputSampleIndex + sample) / kSampleRate;
             const auto value = static_cast<float>(0.5 * std::sin(phase));
 
             for (int channel = 0; channel < channels; ++channel)
@@ -3173,7 +2898,7 @@ bool testLinearModeSwitch()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     if (processor->getLatencySamples() != 0)
     {
@@ -3199,7 +2924,7 @@ bool testLinearModeSwitch()
         for (int sample = 0; sample < blockSize; ++sample)
         {
             const auto phase = 2.0 * juce::MathConstants<double>::pi * 440.0
-                               * static_cast<double>(inputSampleIndex + sample) / sampleRate;
+                               * static_cast<double>(inputSampleIndex + sample) / kSampleRate;
             const auto value = static_cast<float>(0.4 * std::sin(phase));
 
             for (int channel = 0; channel < channels; ++channel)
@@ -3264,7 +2989,7 @@ bool testLinearPhaseRegionResponse()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     const auto insideDb = juce::Decibels::gainToDecibels(measureProcessorMagnitude(*processor, 500.0));
     const auto outsideDb = juce::Decibels::gainToDecibels(measureProcessorMagnitude(*processor, 20.0));
     processor->releaseResources();
@@ -3291,7 +3016,7 @@ bool testLinearPhaseDynamics()
         return false;
     }
 
-    unity->prepareToPlay(sampleRate, blockSize);
+    unity->prepareToPlay(kSampleRate, blockSize);
     const auto reportedLatency = unity->getLatencySamples();
     constexpr int expectedLatency = 960 + (1025 - 1) / 2 + strata::linearphase::partitionSize;
 
@@ -3354,7 +3079,7 @@ bool testLinearPhaseDynamics()
         return false;
     }
 
-    compressor->prepareToPlay(sampleRate, blockSize);
+    compressor->prepareToPlay(kSampleRate, blockSize);
     const auto measuredDb = juce::Decibels::gainToDecibels(measureProcessorMagnitude(*compressor, 316.227766));
     compressor->releaseResources();
     const auto expectedDb = -15.0;
@@ -3423,8 +3148,25 @@ bool testStateCompatibility()
         return false;
     }
 
+    auto currentTree = copySavedStateTree(*source);
+
+    if (! currentTree.isValid()
+        || static_cast<int>(currentTree.getProperty("stateVersion", 0)) != 1)
+    {
+        std::fprintf(stderr, "state-compat: saved state has no current schema version\n");
+        return false;
+    }
+
+    currentTree.setProperty("extensionMarker", "preserved", nullptr);
     juce::MemoryBlock state;
-    source->getStateInformation(state);
+
+    if (auto xml = currentTree.createXml())
+        juce::AudioPluginInstance::copyXmlToBinary(*xml, state);
+    else
+    {
+        std::fprintf(stderr, "state-compat: could not serialise current state\n");
+        return false;
+    }
 
     auto target = makeProcessor();
     target->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
@@ -3446,9 +3188,31 @@ bool testStateCompatibility()
         || std::abs(targetWorkflow->getOutputGainDb() + 2.0f) > 0.01f
         || targetWorkflow->isAnalyserPostEnabled()
         || ! targetWorkflow->isBypassed()
-        || ! targetWorkflow->isGainMatchBypassEnabled())
+        || ! targetWorkflow->isGainMatchBypassEnabled()
+        || copySavedStateTree(*target).getProperty("extensionMarker").toString() != "preserved")
     {
         std::fprintf(stderr, "state-compat: current state did not roundtrip\n");
+        return false;
+    }
+
+    auto futureTree = currentTree.createCopy();
+    futureTree.setProperty("stateVersion", 2, nullptr);
+    futureTree.setProperty("inputGain", 12.0f, nullptr);
+    juce::MemoryBlock futureState;
+
+    if (auto xml = futureTree.createXml())
+        juce::AudioPluginInstance::copyXmlToBinary(*xml, futureState);
+    else
+    {
+        std::fprintf(stderr, "state-compat: could not serialise future state\n");
+        return false;
+    }
+
+    target->setStateInformation(futureState.getData(), static_cast<int>(futureState.getSize()));
+
+    if (std::abs(targetWorkflow->getInputGainDb() - 3.0f) > 0.01f)
+    {
+        std::fprintf(stderr, "state-compat: unsupported future state changed current parameters\n");
         return false;
     }
 
@@ -3469,6 +3233,7 @@ bool testStateCompatibility()
             legacyTree.removeChild(child, nullptr);
     }
 
+    legacyTree.removeProperty("stateVersion", nullptr);
     juce::MemoryBlock legacyState;
 
     if (auto xml = legacyTree.createXml())
@@ -3491,7 +3256,8 @@ bool testStateCompatibility()
         || legacyWorkflow->isBypassed()
         || ! legacyWorkflow->isGainMatchBypassEnabled()
         || ! legacyBand.active
-        || std::abs(legacyBand.frequencyHz - 1234.0f) > 0.5f)
+        || std::abs(legacyBand.frequencyHz - 1234.0f) > 0.5f
+        || static_cast<int>(copySavedStateTree(*legacyTarget).getProperty("stateVersion", 0)) != 1)
     {
         std::fprintf(stderr,
                      "state-compat: state with missing new parameters did not restore compatibly "
@@ -3600,6 +3366,72 @@ bool testPresetRoundtrip()
 
     root.deleteRecursively();
     return true;
+}
+
+bool testFactoryPresetRegression()
+{
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                          .getChildFile("strata-factory-presets-" + juce::String(juce::Random::getSystemRandom().nextInt64()));
+    auto processor = std::make_unique<StrataAudioProcessor>(root);
+    processor->scanPresets();
+
+    const auto& presets = processor->getPresetList();
+    const auto findPreset = [&presets](const juce::String& name) -> const strata::PresetInfo*
+    {
+        for (const auto& preset : presets)
+            if (preset.factory && preset.name == name)
+                return &preset;
+
+        return nullptr;
+    };
+
+    const auto* presence = findPreset("Presence Lift");
+    const auto* lowControl = findPreset("Low Control");
+    const auto* init = findPreset("Init");
+    strata::PresetManager loader(root);
+
+    auto validateValues = [&loader](const strata::PresetInfo* preset,
+                                    const std::vector<std::pair<juce::String, float>>& expected)
+    {
+        if (preset == nullptr)
+            return false;
+
+        juce::ValueTree state;
+
+        if (loader.loadPreset(preset->file, state).failed())
+            return false;
+
+        for (const auto& [parameterId, expectedValue] : expected)
+            if (std::abs(parameterValueFromState(state, parameterId, expectedValue + 1000.0f)
+                         - expectedValue) > 0.02f)
+                return false;
+
+        return true;
+    };
+
+    const auto valid = presets.size() == 3 && init != nullptr
+                       && validateValues(presence, {
+                              { "band0Shape", 2.0f },
+                              { "band0Frequency", 3500.0f },
+                              { "band0Q", 0.8f },
+                              { "band0Gain", 2.2f }
+                          })
+                       && validateValues(lowControl, {
+                              { "band0Type", 1.0f },
+                              { "band0LowFrequency", 70.0f },
+                              { "band0HighFrequency", 240.0f },
+                              { "band0DynamicsMode", 2.0f },
+                              { "band0Threshold", -18.0f },
+                              { "band0Ratio", 2.0f },
+                              { "band0Attack", 8.0f },
+                              { "band0Release", 140.0f }
+                          });
+
+    if (! valid)
+        std::fprintf(stderr, "factory-preset-regression: factory preset inventory or tuning changed unexpectedly\n");
+
+    root.deleteRecursively();
+    return valid;
 }
 
 bool testUndoRedoWorkflow()
@@ -3741,7 +3573,7 @@ bool testBypass()
 {
     auto processor = makeProcessor();
     auto* workflow = dynamic_cast<strata::WorkflowController*>(processor.get());
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     workflow->setBypassed(true);
 
     juce::AudioBuffer<float> input(channels, blockSize);
@@ -3769,7 +3601,7 @@ bool testBypass()
     auto latencyProcessor = makeProcessor();
     auto* latencyWorkflow = dynamic_cast<strata::WorkflowController*>(latencyProcessor.get());
     auto* latencyBands = dynamic_cast<strata::BandInteractionController*>(latencyProcessor.get());
-    latencyProcessor->prepareToPlay(sampleRate, blockSize);
+    latencyProcessor->prepareToPlay(kSampleRate, blockSize);
     latencyBands->createRegionBand(100.0f, 1000.0f);
     latencyWorkflow->setGainMatchBypass(false);
     latencyWorkflow->setBypassed(true);
@@ -3817,7 +3649,7 @@ bool testGainMatchedBypass()
 {
     auto processor = makeProcessor();
     auto* workflow = dynamic_cast<strata::WorkflowController*>(processor.get());
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     workflow->setOutputGainDb(6.0f);
     workflow->setGainMatchBypass(true);
     workflow->setBypassed(true);
@@ -3856,7 +3688,7 @@ bool testAnalyserPrePost()
         auto* provider = dynamic_cast<strata::SpectrumAnalyserProvider*>(processor.get());
         workflow->setOutputGainDb(6.0f);
         workflow->setAnalyserPost(post);
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
 
         auto& analyser = provider->getSpectrumAnalyser();
         juce::AudioBuffer<float> buffer(channels, blockSize);
@@ -3867,7 +3699,7 @@ bool testAnalyserPrePost()
             for (int sample = 0; sample < blockSize; ++sample)
             {
                 const auto phase = 2.0 * juce::MathConstants<double>::pi * 1000.0
-                                   * static_cast<double>(block * blockSize + sample) / sampleRate;
+                                   * static_cast<double>(block * blockSize + sample) / kSampleRate;
                 const auto value = static_cast<float>(std::sin(phase)) * 0.4f;
 
                 for (int channel = 0; channel < channels; ++channel)
@@ -3998,7 +3830,7 @@ bool testWorkflowUi()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
     bottom.refresh();
 
     if (! bottom.latencyControl().getText().contains("smp")
@@ -4014,8 +3846,10 @@ bool testWorkflowUi()
     shortcutOverlay.showOverlay();
 
     juce::Image shortcutImage(juce::Image::ARGB, 1180, 730, true);
-    juce::Graphics shortcutGraphics(shortcutImage);
-    shortcutOverlay.paintEntireComponent(shortcutGraphics, true);
+    {
+        juce::Graphics shortcutGraphics(shortcutImage);
+        shortcutOverlay.paint(shortcutGraphics);
+    }
 
     if (shortcutImage.getPixelAt(590, 365).getAlpha() != 255)
     {
@@ -4034,8 +3868,10 @@ bool testWorkflowUi()
     }
 
     juce::Image image(juce::Image::ARGB, 1100, strata::BottomBarComponent::preferredHeight, true);
-    juce::Graphics graphics(image);
-    bottom.paintEntireComponent(graphics, true);
+    {
+        juce::Graphics graphics(image);
+        bottom.paintEntireComponent(graphics, true);
+    }
 
     if (image.getPixelAt(550, 24).getAlpha() == 0)
     {
@@ -4124,7 +3960,7 @@ bool testInteractionPolish()
         return false;
     }
 
-    analyserProvider->getSpectrumAnalyser().prepare(sampleRate);
+    analyserProvider->getSpectrumAnalyser().prepare(kSampleRate);
     strata::SpectrumDisplayComponent display(analyserProvider->getSpectrumAnalyser(), *provider, controller);
     display.setSize(1100, 600);
     const auto plot = display.getPlotBounds();
@@ -4267,7 +4103,7 @@ bool testLinearPhaseResolutionLatency()
             return false;
         }
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto reportedLatency = processor->getLatencySamples();
         const auto expectedLatency = (expectedTaps[choice] - 1) / 2 + strata::linearphase::partitionSize;
 
@@ -4327,7 +4163,7 @@ bool testSaturationDelta()
     auto measureDelta = [&](float mixPercent)
     {
         strata::BandSaturationProcessor processor;
-        processor.prepare(sampleRate, localBlockSize);
+        processor.prepare(kSampleRate, localBlockSize);
         processor.setTargetParameters(strata::SaturationModel::tube, 12.0f, mixPercent, 4, true);
         processor.snapToTargets();
         processor.reset();
@@ -4372,7 +4208,7 @@ bool testSaturationDeltaDelay()
     constexpr int localBlockSize = 128;
 
     strata::BandSaturationProcessor processor;
-    processor.prepare(sampleRate, localBlockSize);
+    processor.prepare(kSampleRate, localBlockSize);
     processor.setTargetParameters(strata::SaturationModel::clean, 0.0f, 0.0f, 4, true);
     processor.snapToTargets();
     processor.reset();
@@ -4433,7 +4269,7 @@ bool testSaturationMixPreservesDynamics()
                 || ! setHostedParameter(*processor, "band0SaturationEnabled", 1.0f)))
             return -1.0;
 
-        processor->prepareToPlay(sampleRate, blockSize);
+        processor->prepareToPlay(kSampleRate, blockSize);
         const auto magnitude = measureProcessorMagnitude(*processor, 316.227766);
         processor->releaseResources();
         return magnitude;
@@ -4464,7 +4300,7 @@ bool testSaturationRuntimeLatency()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     if (processor->getLatencySamples() != 0)
     {
@@ -4545,7 +4381,7 @@ bool testLatencyParameterChanges()
         return false;
     }
 
-    processor->prepareToPlay(sampleRate, blockSize);
+    processor->prepareToPlay(kSampleRate, blockSize);
 
     if (processor->getLatencySamples() != 0)
     {
@@ -4641,10 +4477,11 @@ constexpr TestCase testCases[] = {
     { "point-detector-audition", testPointDetectorAudition },
     { "detector-audition", testDetectorAudition },
     { "external-sidechain", testExternalSidechain },
+    { "sidechain-lifecycle", testExternalSidechainDisconnectLifecycle },
     { "dynamics-state", testDynamicsStateExposure },
-    { "display-smoke", testDisplaySmoke },
-    { "interaction", testInteractionModel },
-    { "control-strip", testControlStrip },
+    { "display-smoke", strata::tests::testDisplaySmoke },
+    { "interaction", strata::tests::testInteractionModel },
+    { "control-strip", strata::tests::testControlStrip },
     { "saturation-latency", testSaturationLatency },
     { "saturation-aliasing", testSaturationAliasing },
     { "saturation-models", testSaturationModels },
@@ -4665,6 +4502,7 @@ constexpr TestCase testCases[] = {
     { "mode-switch", testLinearModeSwitch },
     { "state-compat", testStateCompatibility },
     { "preset-roundtrip", testPresetRoundtrip },
+    { "factory-preset-regression", testFactoryPresetRegression },
     { "undo-redo", testUndoRedoWorkflow },
     { "ab-compare", testABCompare },
     { "bypass", testBypass },
@@ -4694,9 +4532,12 @@ int main(int argc, char* argv[])
 
         for (const auto& testCase : testCases)
         {
+            std::fprintf(stderr, "START: %.*s\n", static_cast<int>(testCase.name.size()), testCase.name.data());
+            std::fflush(stderr);
             const auto passed = testCase.run();
-            std::printf("%s %.*s\n", passed ? "PASS" : "FAIL",
+            std::fprintf(stderr, "%s %.*s\n", passed ? "PASS" : "FAIL",
                         static_cast<int>(testCase.name.size()), testCase.name.data());
+            std::fflush(stderr);
             allPassed = allPassed && passed;
         }
 
@@ -4707,9 +4548,12 @@ int main(int argc, char* argv[])
     {
         if (testCase.name == requested)
         {
+            std::fprintf(stderr, "START: %.*s\n", static_cast<int>(testCase.name.size()), testCase.name.data());
+            std::fflush(stderr);
             const auto passed = testCase.run();
-            std::printf("%s %.*s\n", passed ? "PASS" : "FAIL",
+            std::fprintf(stderr, "%s %.*s\n", passed ? "PASS" : "FAIL",
                         static_cast<int>(testCase.name.size()), testCase.name.data());
+            std::fflush(stderr);
             return passed ? 0 : 1;
         }
     }

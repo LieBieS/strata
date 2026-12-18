@@ -15,7 +15,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
 namespace
 {
-constexpr double sampleRate = 48000.0;
+constexpr double kSampleRate = 48000.0;
 constexpr int blockSize = 512;
 constexpr int channels = 2;
 
@@ -128,7 +128,7 @@ void configureDemonstrationState(juce::AudioProcessor& processor)
 
 void renderAudioIntoAnalyser(juce::AudioProcessor& processor, const juce::File& inputFile = {})
 {
-    processor.prepareToPlay(sampleRate, blockSize);
+    processor.prepareToPlay(kSampleRate, blockSize);
     juce::AudioBuffer<float> buffer(channels, blockSize);
     juce::AudioBuffer<float> source;
     juce::MidiBuffer midi;
@@ -141,7 +141,7 @@ void renderAudioIntoAnalyser(juce::AudioProcessor& processor, const juce::File& 
         formats.registerBasicFormats();
         const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(inputFile));
 
-        if (reader != nullptr && reader->lengthInSamples > 0 && std::abs(reader->sampleRate - sampleRate) < 0.5)
+        if (reader != nullptr && reader->lengthInSamples > 0 && std::abs(reader->sampleRate - kSampleRate) < 0.5)
         {
             source.setSize(static_cast<int>(reader->numChannels), static_cast<int>(reader->lengthInSamples));
             reader->read(&source, 0, static_cast<int>(reader->lengthInSamples), 0, true, true);
@@ -187,7 +187,7 @@ void renderAudioIntoAnalyser(juce::AudioProcessor& processor, const juce::File& 
                 }
 
                 std::printf("strata-render: using recorded input %s from %.2fs\n",
-                            inputFile.getFullPathName().toRawUTF8(), sourceStart / sampleRate);
+                            inputFile.getFullPathName().toRawUTF8(), sourceStart / kSampleRate);
             }
         }
         else if (reader != nullptr)
@@ -201,7 +201,7 @@ void renderAudioIntoAnalyser(juce::AudioProcessor& processor, const juce::File& 
     {
         for (int sample = 0; sample < blockSize; ++sample)
         {
-            const auto time = static_cast<double>(block * blockSize + sample) / sampleRate;
+            const auto time = static_cast<double>(block * blockSize + sample) / kSampleRate;
             constexpr auto twoPi = 2.0 * juce::MathConstants<double>::pi;
             const auto low = std::sin(twoPi * 55.0 * time) * 0.55;
             const auto lowHarmonic = std::sin(twoPi * 165.0 * time) * 0.16;

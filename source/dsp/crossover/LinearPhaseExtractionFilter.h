@@ -471,7 +471,8 @@ private:
 
     static constexpr bool approximatelyEqual(float first, float second) noexcept
     {
-        return std::abs(first - second) <= 0.0001f;
+        const auto diff = first - second;
+        return (diff < 0.0f ? -diff : diff) <= 0.0001f;
     }
 
     static constexpr int normaliseTaps(int numTaps) noexcept

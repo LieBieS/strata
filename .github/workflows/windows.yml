@@ -1,0 +1,104 @@
+name: Windows validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-package:
+    name: Windows x64 Release
+    runs-on: windows-2022
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Locate test executables
+        id: locate
+        shell: pwsh
+        run: |
+          function Find-Exe([string]$Name) {
+            $direct = "build/tests/$Name"
+            if (Test-Path $direct) { return (Resolve-Path $direct).Path }
+            $release = "build/tests/Release/$Name"
+            if (Test-Path $release) { return (Resolve-Path $release).Path }
+            $found = Get-ChildItem build -Recurse -Filter $Name | Select-Object -First 1
+            if ($null -eq $found) { throw "missing $Name" }
+            return $found.FullName
+          }
+          echo "tests=$(Find-Exe strata-tests.exe)" >> $env:GITHUB_OUTPUT
+          echo "measurements=$(Find-Exe strata-dsp-measurements.exe)" >> $env:GITHUB_OUTPUT
+          echo "bench=$(Find-Exe strata-bench.exe)" >> $env:GITHUB_OUTPUT
+
+      - name: Run headless tests
+        shell: pwsh
+        run: |
+          & "${{ steps.locate.outputs.tests }}"
+
+      - name: Run DSP measurements
+        shell: pwsh
+        run: |
+          & "${{ steps.locate.outputs.measurements }}" "--output-dir=${{ github.workspace }}/build/measurements"
+
+      - name: Audit audio-thread safety
+        shell: bash
+        run: bash scripts/audit-audio-thread.sh
+
+      - name: Run performance benchmark
+        shell: pwsh
+        run: |
+          & "${{ steps.locate.outputs.bench }}" --profile-callbacks
+
+      - name: Fetch pluginval binary
+        shell: pwsh
+        run: |
+          curl -L -o pluginval-windows.zip "https://github.com/Tracktion/pluginval/releases/download/v2.0.0-beta3/pluginval_Windows.zip"
+          Expand-Archive pluginval-windows.zip -DestinationPath pluginval-bin -Force
+
+      - name: Validate VST3 with pluginval
+        uses: Tracktion/pluginval/validate@37d6a37bc752606c524f7f3febffc73e0945a740
+        with:
+          plugins: build/Strata_artefacts/Release/VST3/Strata.vst3
+          strictness-level: 10
+          args: --skip-gui-tests --timeout-ms 120000
+          pluginval-version: v2.0.0-beta3
+          pluginval-path: ${{ github.workspace }}/pluginval-bin/pluginval.exe
+          report-dir: build/pluginval
+
+      - name: Package Windows VST3
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: strata-windows-vst3
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: Upload measurement CSVs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: strata-windows-dsp-measurements
+          path: |
+            build/measurements/*.csv
+            build/pluginval/*.xml
+          if-no-files-found: error

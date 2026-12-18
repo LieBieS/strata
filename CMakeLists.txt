@@ -16,8 +16,7 @@ include(cmake/CompilerWarnings.cmake)
 FetchContent_Declare(
     JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 8.0.18-security
-    GIT_SHALLOW TRUE
+    GIT_TAG e929d107f59a7d14d826236bbe66fcc4ee46fdc8
 )
 FetchContent_MakeAvailable(JUCE)
 
@@ -46,8 +45,13 @@ target_sources(Strata
         source/engine/PresetManager.cpp
         source/engine/ProcessorParameterLayout.cpp
         source/ui/StrataLookAndFeel.cpp
+        source/ui/display/FrequencyEntryController.cpp
+        source/ui/display/RubberBandSelectionController.cpp
+        source/ui/display/SpectrumDisplayGeometry.cpp
+        source/ui/display/SpectrumDisplayRenderer.cpp
         source/ui/display/SpectrumDisplayComponent.cpp
         source/ui/display/BandContextMenu.cpp
+        source/ui/panels/MultiBandAdjustmentController.cpp
         source/ui/panels/ControlStripComponent.cpp
         source/ui/chrome/HeaderBarComponent.cpp
         source/ui/chrome/BottomBarComponent.cpp
@@ -111,8 +115,14 @@ juce_add_console_app(strata-tests
     NEEDS_CURL FALSE
 )
 
-target_sources(strata-tests PRIVATE tests/audio/strata-tests.cpp)
-target_include_directories(strata-tests PRIVATE source)
+target_sources(strata-tests PRIVATE
+    tests/audio/strata-tests.cpp
+    tests/audio/strata-ui-tests.cpp
+)
+target_include_directories(strata-tests PRIVATE
+    source
+    "${CMAKE_CURRENT_BINARY_DIR}/Strata_artefacts/JuceLibraryCode"
+)
 
 target_link_libraries(strata-tests
     PRIVATE
@@ -133,6 +143,33 @@ set_target_properties(strata-tests PROPERTIES
 
 add_dependencies(strata-tests Strata)
 strata_enable_warnings(strata-tests)
+
+juce_add_console_app(strata-dsp-measurements
+    PRODUCT_NAME strata-dsp-measurements
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE
+)
+
+target_sources(strata-dsp-measurements PRIVATE tests/audio/strata-dsp-measurements.cpp)
+target_include_directories(strata-dsp-measurements PRIVATE source tests/audio)
+
+target_link_libraries(strata-dsp-measurements
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags
+)
+
+set_target_properties(strata-dsp-measurements PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests"
+)
+
+strata_enable_warnings(strata-dsp-measurements)
 
 juce_add_console_app(strata-render
     PRODUCT_NAME strata-render

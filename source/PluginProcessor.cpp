@@ -3,6 +3,7 @@
 #include "engine/ProcessorParameterLayout.h"
 
 #include <limits>
+#include <utility>
 
 class StateSnapshotUndoableAction final : public juce::UndoableAction
 {
@@ -41,15 +42,16 @@ private:
     bool skipInitialPerform = true;
 };
 
-StrataAudioProcessor::StrataAudioProcessor()
+StrataAudioProcessor::StrataAudioProcessor(juce::File presetRoot)
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout()),
+      presetManager(std::move(presetRoot)),
       audioEngine(parameterValues)
 {
-    audioEngine.setLatencyChangedCallback([this](int latencySamples) { setLatencySamples(latencySamples); });
+    audioEngine.setLatencyChangedCallback([this](int newLatencySamples) { setLatencySamples(newLatencySamples); });
     parameterValues.inputGainParameter = parameters.getRawParameterValue("inputGain");
     parameterValues.outputGainParameter = parameters.getRawParameterValue("outputGain");
     parameterValues.dryWetParameter = parameters.getRawParameterValue("dryWet");
@@ -542,7 +544,7 @@ void StrataAudioProcessor::setCurrentProgram(int)
 
 const juce::String StrataAudioProcessor::getProgramName(int)
 {
-    return {};
+    return "Init";
 }
 
 void StrataAudioProcessor::changeProgramName(int, const juce::String&)
@@ -961,7 +963,10 @@ juce::AudioProcessorEditor* StrataAudioProcessor::createEditor()
 
 void StrataAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    if (auto xml = parameters.copyState().createXml())
+    auto state = parameters.copyState();
+    state.setProperty("stateVersion", currentStateVersion, nullptr);
+
+    if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
 
@@ -969,7 +974,28 @@ void StrataAudioProcessor::setStateInformation(const void* data, int sizeInBytes
 {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(parameters.state.getType()))
-            applyValueTreeState(juce::ValueTree::fromXml(*xml));
+        {
+            auto state = juce::ValueTree::fromXml(*xml);
+
+            if (migrateStateTree(state))
+                applyValueTreeState(state);
+        }
+}
+
+bool StrataAudioProcessor::migrateStateTree(juce::ValueTree& state)
+{
+    auto version = static_cast<int>(state.getProperty("stateVersion", 0));
+
+    if (version < 0 || version > currentStateVersion)
+        return false;
+
+    while (version < currentStateVersion)
+    {
+        state.setProperty("stateVersion", version + 1, nullptr);
+        ++version;
+    }
+
+    return true;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

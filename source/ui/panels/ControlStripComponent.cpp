@@ -75,7 +75,8 @@ juce::String modeDetailName(int dynamicsMode)
 ControlStripComponent::ControlStripComponent(const BandVisualStateProvider& bandProviderToUse,
                                              BandInteractionController& interactionControllerToUse)
     : bandProvider(bandProviderToUse),
-      interactionController(interactionControllerToUse)
+      interactionController(interactionControllerToUse),
+      multiBandAdjuster(bandProviderToUse, interactionControllerToUse)
 {
     setLookAndFeel(&sharedStrataLookAndFeel());
     addAndMakeVisible(identityLabel);
@@ -226,9 +227,9 @@ ControlStripComponent::ControlStripComponent(const BandVisualStateProvider& band
         return text.retainCharacters("0123456789.-").getDoubleValue();
     };
 
-    frequencySlider.onValueChange = [this] { applyAdjustment(AdjustmentKind::frequency, frequencySlider.getValue()); };
-    gainSlider.onValueChange = [this] { applyAdjustment(AdjustmentKind::gain, gainSlider.getValue()); };
-    qSlider.onValueChange = [this] { applyAdjustment(AdjustmentKind::q, qSlider.getValue()); };
+    frequencySlider.onValueChange = [this] { applyAdjustment(MultiBandAdjustmentController::Kind::frequency, frequencySlider.getValue()); };
+    gainSlider.onValueChange = [this] { applyAdjustment(MultiBandAdjustmentController::Kind::gain, gainSlider.getValue()); };
+    qSlider.onValueChange = [this] { applyAdjustment(MultiBandAdjustmentController::Kind::q, qSlider.getValue()); };
     slopeSlider.onValueChange = [this] { applySlope(slopeSlider.getValue()); };
     thresholdSlider.onValueChange = [this] { applyDynamicsControl("Threshold", thresholdSlider.getValue()); };
     ratioSlider.onValueChange = [this] { applyDynamicsControl("Ratio", ratioSlider.getValue()); };
@@ -251,16 +252,16 @@ ControlStripComponent::ControlStripComponent(const BandVisualStateProvider& band
     {
         slider->onDragStart = [this, slider]
         {
-            auto kind = AdjustmentKind::none;
+            auto kind = MultiBandAdjustmentController::Kind::none;
 
             if (slider == &frequencySlider)
-                kind = AdjustmentKind::frequency;
+                kind = MultiBandAdjustmentController::Kind::frequency;
             else if (slider == &gainSlider)
-                kind = AdjustmentKind::gain;
+                kind = MultiBandAdjustmentController::Kind::gain;
             else if (slider == &qSlider)
-                kind = AdjustmentKind::q;
+                kind = MultiBandAdjustmentController::Kind::q;
 
-            captureGesture(kind, slider->getValue());
+            multiBandAdjuster.begin(kind);
         };
         slider->onDragEnd = [this] { endGesture(); };
     }
@@ -796,124 +797,20 @@ void ControlStripComponent::refresh()
     repaint();
 }
 
-void ControlStripComponent::captureGesture(AdjustmentKind kind, double controlStartValue)
-{
-    gestureKind = kind;
-    gestureStartControlValue = controlStartValue;
-    gestureBandMask = 0;
-
-    for (int index = 0; index < bandProvider.getNumVisualBands() && index < static_cast<int>(gestureStartStates.size()); ++index)
-    {
-        if (! interactionController.isBandSelected(index))
-            continue;
-
-        gestureStartStates[static_cast<std::size_t>(index)] = bandProvider.getVisualBandState(index);
-        gestureBandMask |= static_cast<std::uint32_t>(1) << index;
-        interactionController.beginBandGesture(index);
-    }
-}
-
 void ControlStripComponent::endGesture()
 {
-    for (int index = 0; index < static_cast<int>(gestureStartStates.size()); ++index)
-        if ((gestureBandMask & (static_cast<std::uint32_t>(1) << index)) != 0)
-            interactionController.endBandGesture(index);
-
-    gestureKind = AdjustmentKind::none;
-    gestureBandMask = 0;
+    multiBandAdjuster.end();
 }
 
-void ControlStripComponent::applyAdjustment(AdjustmentKind kind, double value)
+void ControlStripComponent::applyAdjustment(MultiBandAdjustmentController::Kind kind, double value)
 {
-    if (updatingControls || kind == AdjustmentKind::none)
+    if (updatingControls || kind == MultiBandAdjustmentController::Kind::none)
         return;
 
-    const auto primary = interactionController.getSelectedBand();
-
-    if (primary < 0)
-        return;
-
-    const auto primaryState = bandProvider.getVisualBandState(primary);
-    const auto mouseDriven = (kind == AdjustmentKind::frequency && frequencySlider.isMouseButtonDown())
-                             || (kind == AdjustmentKind::gain && gainSlider.isMouseButtonDown())
-                             || (kind == AdjustmentKind::q && qSlider.isMouseButtonDown());
-
-    if (gestureKind != kind)
-    {
-        auto startValue = value;
-
-        if (kind == AdjustmentKind::frequency)
-            startValue = primaryState.isRegion ? primaryState.lowFrequencyHz : primaryState.frequencyHz;
-        else if (kind == AdjustmentKind::gain)
-            startValue = primaryState.gainDb;
-        else if (kind == AdjustmentKind::q)
-            startValue = primaryState.isRegion ? primaryState.highFrequencyHz : primaryState.q;
-
-        captureGesture(kind, startValue);
-    }
-
-    if (countSelectedBands() == 1)
-    {
-        if (kind == AdjustmentKind::frequency)
-        {
-            if (primaryState.isRegion)
-                interactionController.setBandRegionFrequencies(primary, static_cast<float>(value), primaryState.highFrequencyHz);
-            else
-                interactionController.setBandFrequency(primary, static_cast<float>(value));
-        }
-        else if (kind == AdjustmentKind::gain)
-        {
-            interactionController.setBandGain(primary, static_cast<float>(value));
-        }
-        else if (kind == AdjustmentKind::q)
-        {
-            if (primaryState.isRegion)
-                interactionController.setBandRegionFrequencies(primary, primaryState.lowFrequencyHz, static_cast<float>(value));
-            else
-                interactionController.setBandQ(primary, static_cast<float>(value));
-        }
-    }
-    else
-    {
-        for (int index = 0; index < static_cast<int>(gestureStartStates.size()); ++index)
-        {
-            if ((gestureBandMask & (static_cast<std::uint32_t>(1) << index)) == 0)
-                continue;
-
-            const auto& start = gestureStartStates[static_cast<std::size_t>(index)];
-
-            if (kind == AdjustmentKind::frequency)
-            {
-                const auto ratio = gestureStartControlValue > 0.0 ? value / gestureStartControlValue : 1.0;
-
-                if (start.isRegion)
-                    interactionController.setBandRegionFrequencies(index,
-                                                                   static_cast<float>(start.lowFrequencyHz * ratio),
-                                                                   start.highFrequencyHz);
-                else
-                    interactionController.setBandFrequency(index, static_cast<float>(start.frequencyHz * ratio));
-            }
-            else if (kind == AdjustmentKind::gain)
-            {
-                const auto delta = value - gestureStartControlValue;
-                interactionController.setBandGain(index, static_cast<float>(start.gainDb + delta));
-            }
-            else if (kind == AdjustmentKind::q)
-            {
-                const auto ratio = gestureStartControlValue > 0.0 ? value / gestureStartControlValue : 1.0;
-
-                if (start.isRegion)
-                    interactionController.setBandRegionFrequencies(index,
-                                                                   start.lowFrequencyHz,
-                                                                   static_cast<float>(start.highFrequencyHz * ratio));
-                else
-                    interactionController.setBandQ(index, static_cast<float>(start.q * ratio));
-            }
-        }
-    }
-
-    if (! mouseDriven)
-        endGesture();
+    const auto mouseDriven = (kind == MultiBandAdjustmentController::Kind::frequency && frequencySlider.isMouseButtonDown())
+                             || (kind == MultiBandAdjustmentController::Kind::gain && gainSlider.isMouseButtonDown())
+                             || (kind == MultiBandAdjustmentController::Kind::q && qSlider.isMouseButtonDown());
+    multiBandAdjuster.apply(kind, value, mouseDriven);
 }
 
 void ControlStripComponent::applyShape(int shapeIndex)

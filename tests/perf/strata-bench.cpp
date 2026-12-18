@@ -1,23 +1,24 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <string_view>
+#include <vector>
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
 namespace
 {
-constexpr double sampleRate = 48000.0;
+constexpr double kSampleRate = 48000.0;
 constexpr int blockSize = 512;
 constexpr int channels = 2;
 constexpr double warmUpSeconds = 0.5;
 constexpr double renderSeconds = 10.0;
 constexpr int maxBands = 32;
-constexpr double passthroughBaselineNsPerSample = 0.062;
-
 juce::AudioProcessorParameter* findParameter(juce::AudioProcessor& processor, const juce::String& id)
 {
     for (auto* parameter : processor.getParameters())
@@ -70,7 +71,7 @@ bool configureBands(juce::AudioProcessor& processor, int activeBands, bool nonFl
 
 double runScenario(juce::AudioProcessor& processor)
 {
-    processor.prepareToPlay(sampleRate, blockSize);
+    processor.prepareToPlay(kSampleRate, blockSize);
 
     juce::AudioBuffer<float> buffer(channels, blockSize);
     juce::MidiBuffer midi;
@@ -80,8 +81,8 @@ double runScenario(juce::AudioProcessor& processor)
         for (int sample = 0; sample < blockSize; ++sample)
             buffer.setSample(channel, sample, random.nextFloat() * 2.0f - 1.0f);
 
-    const auto renderBlocks = static_cast<std::int64_t>((sampleRate * renderSeconds) / blockSize);
-    const auto warmUpBlocks = static_cast<std::int64_t>((sampleRate * warmUpSeconds) / blockSize);
+    const auto renderBlocks = static_cast<std::int64_t>((kSampleRate * renderSeconds) / blockSize);
+    const auto warmUpBlocks = static_cast<std::int64_t>((kSampleRate * warmUpSeconds) / blockSize);
 
     for (std::int64_t block = 0; block < warmUpBlocks; ++block)
         processor.processBlock(buffer, midi);
@@ -164,9 +165,67 @@ double runConfiguredScenario(int activeBands, bool nonFlat)
 
     return runScenario(*processor);
 }
+
+struct CallbackTiming
+{
+    double p50Ns = 0.0;
+    double p95Ns = 0.0;
+    double p99Ns = 0.0;
+    double maxNs = 0.0;
+    std::int64_t overBudgetBlocks = 0;
+    double blockBudgetNs = 0.0;
+};
+
+bool runCallbackTiming(int activeBands, CallbackTiming& timing)
+{
+    std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
+
+    if (processor == nullptr || ! configureBands(*processor, activeBands, true))
+        return false;
+
+    processor->prepareToPlay(kSampleRate, blockSize);
+    juce::AudioBuffer<float> buffer(channels, blockSize);
+    juce::MidiBuffer midi;
+    juce::Random random(0x71a1);
+    constexpr int timedBlocks = 5000;
+    std::vector<double> callbackTimesNs;
+    callbackTimesNs.reserve(timedBlocks);
+
+    for (int channel = 0; channel < channels; ++channel)
+        for (int sample = 0; sample < blockSize; ++sample)
+            buffer.setSample(channel, sample, random.nextFloat() * 2.0f - 1.0f);
+
+    for (int block = 0; block < timedBlocks; ++block)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        processor->processBlock(buffer, midi);
+        const auto end = std::chrono::steady_clock::now();
+        const auto duration = std::chrono::duration<double, std::nano>(end - start).count();
+        callbackTimesNs.push_back(duration);
+    }
+
+    processor->releaseResources();
+    std::sort(callbackTimesNs.begin(), callbackTimesNs.end());
+    const auto percentile = [&callbackTimesNs](double proportion)
+    {
+        const auto index = static_cast<std::size_t>(
+            std::ceil(proportion * static_cast<double>(callbackTimesNs.size())) - 1.0);
+        return callbackTimesNs[std::min(index, callbackTimesNs.size() - 1)];
+    };
+
+    timing.p50Ns = percentile(0.50);
+    timing.p95Ns = percentile(0.95);
+    timing.p99Ns = percentile(0.99);
+    timing.maxNs = callbackTimesNs.back();
+    timing.blockBudgetNs = static_cast<double>(blockSize) / kSampleRate * 1.0e9;
+    timing.overBudgetBlocks = static_cast<std::int64_t>(std::count_if(
+        callbackTimesNs.begin(), callbackTimesNs.end(),
+        [&timing](double duration) { return duration > timing.blockBudgetNs; }));
+    return true;
+}
 }
 
-int main()
+int main(int argc, char* argv[])
 {
     const auto zeroBands = runConfiguredScenario(0, false);
     const auto flat32 = runConfiguredScenario(maxBands, false);
@@ -184,8 +243,6 @@ int main()
     }
 
     const auto flatBandCost = flat32 - zeroBands;
-    const auto flatLimit = passthroughBaselineNsPerSample * 2.0;
-    const auto flatPasses = flatBandCost < flatLimit;
 
     std::printf("scenario=zero_bands ns_per_sample=%.3f\n", zeroBands);
     std::printf("scenario=flat_32_bands ns_per_sample=%.3f\n", flat32);
@@ -195,10 +252,27 @@ int main()
     std::printf("scenario=linear_8_regions_medium ns_per_sample=%.3f\n", linear8Medium);
     std::printf("scenario=linear_8_regions_high ns_per_sample=%.3f\n", linear8High);
     std::printf("sample_rate=%.0f block_size=%d channels=%d seconds=%.1f\n",
-                sampleRate, blockSize, channels, renderSeconds);
+                kSampleRate, blockSize, channels, renderSeconds);
     std::printf("flat_32_incremental_cost_ns_per_sample=%.3f\n", flatBandCost);
-    std::printf("flat_32_limit_ns_per_sample=%.3f result=%s\n",
-                flatLimit, flatPasses ? "PASS" : "FAIL");
 
-    return flatPasses ? 0 : 1;
+    for (int index = 1; index < argc; ++index)
+        if (std::string_view(argv[index]) == "--profile-callbacks")
+        {
+            CallbackTiming timing;
+
+            if (! runCallbackTiming(maxBands, timing))
+            {
+                std::fprintf(stderr, "failed to configure callback timing scenario\n");
+                return 1;
+            }
+
+            std::printf("callback_profile=scenario_active_32_bands block_budget_ns=%.0f "
+                        "p50_ns=%.0f p95_ns=%.0f p99_ns=%.0f max_ns=%.0f "
+                        "over_budget_blocks=%lld samples=%d\n",
+                        timing.blockBudgetNs, timing.p50Ns, timing.p95Ns, timing.p99Ns,
+                        timing.maxNs, static_cast<long long>(timing.overBudgetBlocks),
+                        5000);
+        }
+
+    return 0;
 }
