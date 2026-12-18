@@ -12,6 +12,9 @@
 
 namespace strata
 {
+// Plain block scoped settings for one point band. Copying scalar parameters
+// into this structure keeps atomic parameter access and conversion logic out
+// of the inner DSP loop.
 struct PointDynamicsSettings
 {
     TPTShape shape = TPTShape::bell;
@@ -38,6 +41,14 @@ struct PointDynamicsSettings
     bool externalSidechain = false;
 };
 
+// One stereo point EQ node with optional dynamic modulation.
+//
+// The object deliberately owns several independent filter families: audio
+// filters shape the main signal, detector filters define what the dynamics
+// hears, solo extractors provide diagnostic monitoring, and dynamic
+// extractors isolate the spectral portion used by full dynamics processing.
+// Sharing state between those roles would couple detector tails into the
+// audible output and make bypass or solo behaviour unpredictable.
 class PointDynamicsBand
 {
 public:
@@ -99,6 +110,10 @@ public:
         updateDetectorSettings(settings);
     }
 
+    // A band can be bypassed cheaply only when its shape is transparent,
+    // every gain is unity and all control smoothing has settled. Including
+    // smoother state here prevents premature bypass in the middle of a
+    // parameter transition, which would cause a jump when processing resumes.
     bool requiresProcessing() const noexcept
     {
         return shapeIsNonUnity(currentSettings.shape)
@@ -117,6 +132,10 @@ public:
             resetStates();
     }
 
+    // Detector extraction approximates the frequency region that the EQ
+    // shape affects. Shelves use complementary cuts because their affected
+    // energy lies beyond the corner, while most other shapes use a band-pass
+    // centred on the node.
     void extractDetectorBlock(const juce::AudioBuffer<float>& input,
                               juce::AudioBuffer<float>& output,
                               int maximumNumSamples) noexcept
@@ -155,6 +174,11 @@ public:
         }
     }
 
+    // Main per sample path. Filter parameters are recalculated only while
+    // they are moving or when DynEQ gain is part of the filter; in the fixed
+    // case coefficients are set once per block. This is a significant cost
+    // saving because coefficient calculation involves trigonometry and
+    // division, while the state update itself is comparatively cheap.
     void processBlock(const juce::AudioBuffer<float>& detectorBuffer,
                       juce::AudioBuffer<float>& audioBuffer,
                       int maximumNumSamples,
@@ -200,6 +224,9 @@ public:
             auto dynamicGainDb = 0.0;
             auto fullDynamicsGainDb = 0.0;
 
+            // Stereo channels are combined before the envelope detector.
+            // One shared gain decision preserves the stereo image even when
+            // the transient exists in only one channel.
             if (dynamicsActive)
             {
                 const auto detectorInput = readDetectorInput(detectorBuffer, sample, numChannels);
@@ -207,6 +234,10 @@ public:
                 const auto envelopeDb = juce::Decibels::gainToDecibels(envelope, -100.0f);
                 latestEnvelopeDb = envelopeDb;
 
+                // Mode 2 is full dynamic processing: the static EQ remains
+                // fixed and an additional gain is applied to the extracted
+                // spectral contribution. Keeping that contribution separate
+                // avoids scaling unrelated full bandwidth content.
                 if (currentSettings.dynamicsMode == 2)
                 {
                     fullDynamicsGainDb = GainComputer::computeGainDb(envelopeDb,
@@ -216,6 +247,10 @@ public:
                                                                      currentSettings.rangeDb,
                                                                      currentSettings.direction);
                 }
+                // Mode 1 is DynEQ: detector exceedance modulates the signed
+                // gain of the EQ shape itself. Only bell and shelf families
+                // expose a meaningful gain parameter, so cut like shapes do
+                // not take this path.
                 else if (shapeSupportsDynEq(currentSettings.shape))
                 {
                     dynamicGainDb = GainComputer::computeDynEqGainDb(envelopeDb,
@@ -231,6 +266,9 @@ public:
             const auto filterGainDb = staticGainDb + static_cast<float>(dynamicGainDb);
             const auto fullDynamicsGain = juce::Decibels::decibelsToGain(static_cast<float>(fullDynamicsGainDb));
             const auto meterTarget = static_cast<float>(currentSettings.dynamicsMode == 2 ? fullDynamicsGainDb : dynamicGainDb);
+            // Metering is smoothed independently of the audio gain. Fast
+            // attack preserves visible transient reduction, while slower
+            // release prevents the display flickering at the detector rate.
             const auto meterCoefficient = meterTarget < meteredGainReductionDb ? meterAttackCoefficient : meterReleaseCoefficient;
             meteredGainReductionDb = meterTarget + static_cast<float>(meterCoefficient) * (meteredGainReductionDb - meterTarget);
 
@@ -412,6 +450,9 @@ private:
             outputGainSmoothed.skip(numSamples);
     }
 
+    // Meter readings cross from audio thread to UI through a tiny single
+    // producer ring. Dropping a reading when full is preferable to blocking
+    // the audio thread; only the newest visual state matters.
     void pushMeterReading(float gainReductionDb, float envelopeDb) noexcept
     {
         const auto write = meterFifoWriteIndex.load(std::memory_order_relaxed);

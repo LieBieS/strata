@@ -22,6 +22,10 @@ public:
     SpectrumDisplayComponent(SpectrumAnalyser& analyserToUse,
                              const BandVisualStateProvider& bandProviderToUse,
                              BandInteractionController* interactionControllerToUse = nullptr);
+    SpectrumDisplayComponent(SpectrumAnalyser& preAnalyserToUse,
+                             SpectrumAnalyser& postAnalyserToUse,
+                             const BandVisualStateProvider& bandProviderToUse,
+                             BandInteractionController* interactionControllerToUse = nullptr);
     ~SpectrumDisplayComponent() override = default;
 
     void paint(juce::Graphics& graphics) override;
@@ -36,6 +40,8 @@ public:
     bool keyPressed(const juce::KeyPress& key) override;
 
     std::function<void()> onShortcutListRequested;
+
+    void setPostEmphasisProvider(std::function<bool()> provider);
 
     int hitTestBand(juce::Point<float> position) const;
     int hitTestFrequencyReadout(juce::Point<float> position) const;
@@ -87,7 +93,9 @@ private:
     juce::Rectangle<float> blobBounds(const BandVisualState& band) const noexcept;
     std::vector<int> bandsIntersecting(juce::Rectangle<float> rectangle) const;
 
-    SpectrumAnalyser& analyser;
+    SpectrumAnalyser& preAnalyser;
+    SpectrumAnalyser& postAnalyser;
+    std::function<bool()> postEmphasisProvider;
     const BandVisualStateProvider& bandProvider;
     BandInteractionController* interactionController = nullptr;
     int draggedBand = -1;

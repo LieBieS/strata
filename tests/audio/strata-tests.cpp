@@ -3681,36 +3681,53 @@ bool testGainMatchedBypass()
 
 bool testAnalyserPrePost()
 {
-    auto renderPeak = [](bool post)
+    auto processor = makeProcessor();
+    auto* workflow = dynamic_cast<strata::WorkflowController*>(processor.get());
+    auto* provider = dynamic_cast<strata::SpectrumAnalyserProvider*>(processor.get());
+
+    if (workflow == nullptr || provider == nullptr)
     {
-        auto processor = makeProcessor();
-        auto* workflow = dynamic_cast<strata::WorkflowController*>(processor.get());
-        auto* provider = dynamic_cast<strata::SpectrumAnalyserProvider*>(processor.get());
-        workflow->setOutputGainDb(6.0f);
-        workflow->setAnalyserPost(post);
-        processor->prepareToPlay(kSampleRate, blockSize);
+        std::fprintf(stderr, "analyser-routing: processor does not expose workflow or analyser interfaces\n");
+        return false;
+    }
 
-        auto& analyser = provider->getSpectrumAnalyser();
-        juce::AudioBuffer<float> buffer(channels, blockSize);
-        juce::MidiBuffer midi;
+    if (&provider->getSpectrumAnalyser() != &provider->getPostSpectrumAnalyser()
+        || &provider->getPreSpectrumAnalyser() == &provider->getPostSpectrumAnalyser())
+    {
+        std::fprintf(stderr, "analyser-routing: provider does not expose distinct pre and post analysers\n");
+        return false;
+    }
 
-        for (int block = 0; block < 80; ++block)
+    workflow->setOutputGainDb(6.0f);
+    workflow->setAnalyserPost(false);
+    processor->prepareToPlay(kSampleRate, blockSize);
+
+    auto& preAnalyser = provider->getPreSpectrumAnalyser();
+    auto& postAnalyser = provider->getPostSpectrumAnalyser();
+    juce::AudioBuffer<float> buffer(channels, blockSize);
+    juce::MidiBuffer midi;
+
+    for (int block = 0; block < 80; ++block)
+    {
+        for (int sample = 0; sample < blockSize; ++sample)
         {
-            for (int sample = 0; sample < blockSize; ++sample)
-            {
-                const auto phase = 2.0 * juce::MathConstants<double>::pi * 1000.0
-                                   * static_cast<double>(block * blockSize + sample) / kSampleRate;
-                const auto value = static_cast<float>(std::sin(phase)) * 0.4f;
+            const auto phase = 2.0 * juce::MathConstants<double>::pi * 1000.0
+                               * static_cast<double>(block * blockSize + sample) / kSampleRate;
+            const auto value = static_cast<float>(std::sin(phase)) * 0.4f;
 
-                for (int channel = 0; channel < channels; ++channel)
-                    buffer.setSample(channel, sample, value);
-            }
-
-            processor->processBlock(buffer, midi);
-            analyser.processFifo();
+            for (int channel = 0; channel < channels; ++channel)
+                buffer.setSample(channel, sample, value);
         }
 
-        processor->releaseResources();
+        processor->processBlock(buffer, midi);
+        preAnalyser.processFifo();
+        postAnalyser.processFifo();
+    }
+
+    processor->releaseResources();
+
+    const auto measurePeak = [](strata::SpectrumAnalyser& analyser)
+    {
         auto peak = 0.0f;
         auto peakBin = 0;
 
@@ -3724,13 +3741,21 @@ bool testAnalyserPrePost()
         return std::pair<float, int> { peak, peakBin };
     };
 
-    const auto pre = renderPeak(false);
-    const auto post = renderPeak(true);
+    const auto pre = measurePeak(preAnalyser);
+    const auto post = measurePeak(postAnalyser);
+
+    if (preAnalyser.getFrameCount() == 0 || postAnalyser.getFrameCount() == 0)
+    {
+        std::fprintf(stderr, "analyser-routing: missing frames pre/post %llu/%llu\n",
+                     static_cast<unsigned long long>(preAnalyser.getFrameCount()),
+                     static_cast<unsigned long long>(postAnalyser.getFrameCount()));
+        return false;
+    }
 
     if (pre.second != post.second || pre.first <= 0.0f || post.first / pre.first < 1.5f)
     {
         std::fprintf(stderr,
-                     "analyser-routing: pre/post peaks %.4f/%4f in bins %d/%d\n",
+                     "analyser-routing: simultaneous pre/post peaks %.4f/%.4f in bins %d/%d\n",
                      pre.first, post.first, pre.second, post.second);
         return false;
     }
@@ -4482,6 +4507,7 @@ constexpr TestCase testCases[] = {
     { "display-smoke", strata::tests::testDisplaySmoke },
     { "interaction", strata::tests::testInteractionModel },
     { "control-strip", strata::tests::testControlStrip },
+    { "band-control-popup", strata::tests::testBandControlPopup },
     { "saturation-latency", testSaturationLatency },
     { "saturation-aliasing", testSaturationAliasing },
     { "saturation-models", testSaturationModels },

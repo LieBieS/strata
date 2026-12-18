@@ -641,7 +641,17 @@ std::uint32_t StrataAudioProcessor::activeBandMask() const
 
 strata::SpectrumAnalyser& StrataAudioProcessor::getSpectrumAnalyser()
 {
-    return audioEngine.getSpectrumAnalyser();
+    return audioEngine.getPostSpectrumAnalyser();
+}
+
+strata::SpectrumAnalyser& StrataAudioProcessor::getPreSpectrumAnalyser()
+{
+    return audioEngine.getPreSpectrumAnalyser();
+}
+
+strata::SpectrumAnalyser& StrataAudioProcessor::getPostSpectrumAnalyser()
+{
+    return audioEngine.getPostSpectrumAnalyser();
 }
 
 int StrataAudioProcessor::getNumVisualBands() const

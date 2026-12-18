@@ -232,11 +232,17 @@ void renderAudioIntoAnalyser(juce::AudioProcessor& processor, const juce::File& 
 
         if (auto* provider = dynamic_cast<strata::SpectrumAnalyserProvider*>(&processor))
             if (block % 3 == 2)
-                provider->getSpectrumAnalyser().processFifo();
+            {
+                provider->getPreSpectrumAnalyser().processFifo();
+                provider->getPostSpectrumAnalyser().processFifo();
+            }
     }
 
     if (auto* provider = dynamic_cast<strata::SpectrumAnalyserProvider*>(&processor))
-        provider->getSpectrumAnalyser().processFifo();
+    {
+        provider->getPreSpectrumAnalyser().processFifo();
+        provider->getPostSpectrumAnalyser().processFifo();
+    }
 }
 }
 

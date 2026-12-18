@@ -18,6 +18,159 @@ constexpr std::array<float, 10> gridFrequencies {
 };
 constexpr std::array<float, 5> gridDecibels { 12.0f, 6.0f, 0.0f, -6.0f, -12.0f };
 constexpr int curvePointCount = 360;
+constexpr int spectrumColumnCount = 560;
+constexpr int spectrumSmoothingPasses = 1;
+constexpr int spectrumSmoothingRadius = 1;
+
+using SpectrumLevels = std::array<float, spectrumColumnCount>;
+
+SpectrumLevels spectrumLevels(const SpectrumAnalyser& analyser,
+                              juce::Rectangle<float> bounds,
+                              float minimumFrequencyHz,
+                              float maximumFrequencyHz)
+{
+    SpectrumLevels levels {};
+    const auto numBins = analyser.getNumBins();
+
+    if (numBins <= 0)
+        return levels;
+
+    const auto binSpacing = std::max(1.0, analyser.getBinFrequency(1) - analyser.getBinFrequency(0));
+
+    for (int column = 0; column < spectrumColumnCount; ++column)
+    {
+        const auto proportion = static_cast<float>(column) / static_cast<float>(spectrumColumnCount - 1);
+        const auto x = bounds.getX() + proportion * bounds.getWidth();
+        const auto frequencyHz = SpectrumDisplayGeometry::xToFrequency(
+            x, bounds, minimumFrequencyHz, maximumFrequencyHz);
+        const auto bin = juce::jlimit(0, numBins - 1,
+                                      static_cast<int>(std::lround(frequencyHz / binSpacing)));
+        const auto magnitude = analyser.getMagnitude(bin);
+        const auto decibels = juce::Decibels::gainToDecibels(magnitude, -100.0f);
+        levels[static_cast<std::size_t>(column)] = std::clamp((decibels + 90.0f) / 90.0f, 0.0f, 1.0f);
+    }
+
+    for (int pass = 0; pass < spectrumSmoothingPasses; ++pass)
+    {
+        SpectrumLevels smoothed {};
+
+        for (int column = 0; column < spectrumColumnCount; ++column)
+        {
+            auto sum = 0.0f;
+            auto count = 0.0f;
+
+            for (int offset = -spectrumSmoothingRadius; offset <= spectrumSmoothingRadius; ++offset)
+            {
+                const auto neighbour = column + offset;
+
+                if (neighbour < 0 || neighbour >= spectrumColumnCount)
+                    continue;
+
+                sum += levels[static_cast<std::size_t>(neighbour)];
+                count += 1.0f;
+            }
+
+            smoothed[static_cast<std::size_t>(column)] = sum / count;
+        }
+
+        levels = smoothed;
+    }
+
+    return levels;
+}
+
+juce::Path spectrumLinePath(const SpectrumLevels& levels, juce::Rectangle<float> bounds)
+{
+    juce::Path line;
+
+    for (int column = 0; column < spectrumColumnCount; ++column)
+    {
+        const auto proportion = static_cast<float>(column) / static_cast<float>(spectrumColumnCount - 1);
+        const auto x = bounds.getX() + proportion * bounds.getWidth();
+        const auto y = bounds.getBottom() - levels[static_cast<std::size_t>(column)] * bounds.getHeight();
+
+        if (column == 0)
+            line.startNewSubPath(x, y);
+        else
+            line.lineTo(x, y);
+    }
+
+    return line;
+}
+
+juce::Path closeSpectrumToBottom(juce::Path path, juce::Rectangle<float> bounds)
+{
+    path.lineTo(bounds.getRight(), bounds.getBottom());
+    path.lineTo(bounds.getX(), bounds.getBottom());
+    path.closeSubPath();
+    return path;
+}
+
+void drawInputSpectrum(juce::Graphics& graphics,
+                       juce::Rectangle<float> bounds,
+                       const SpectrumAnalyser& analyser,
+                       float minimumFrequencyHz,
+                       float maximumFrequencyHz)
+{
+    if (analyser.getFrameCount() == 0)
+        return;
+
+    const auto levels = spectrumLevels(analyser, bounds, minimumFrequencyHz, maximumFrequencyHz);
+    const auto spectrumLine = spectrumLinePath(levels, bounds);
+    const auto spectrumFill = closeSpectrumToBottom(spectrumLine, bounds);
+
+    juce::ColourGradient spectrumGradient(juce::Colour(0x4a4fc9e8),
+                                          bounds.getX(), bounds.getY(),
+                                          juce::Colour(0x064fc9e8),
+                                          bounds.getX(), bounds.getBottom(),
+                                          false);
+    graphics.setGradientFill(spectrumGradient);
+    graphics.fillPath(spectrumFill);
+    graphics.setColour(juce::Colour(0xff4fc9e8).withAlpha(0.85f));
+    graphics.strokePath(spectrumLine, juce::PathStrokeType(1.4f));
+}
+
+void drawOutputSpectrum(juce::Graphics& graphics,
+                        juce::Rectangle<float> bounds,
+                        const SpectrumAnalyser& analyser,
+                        float minimumFrequencyHz,
+                        float maximumFrequencyHz)
+{
+    if (analyser.getFrameCount() == 0)
+        return;
+
+    const auto levels = spectrumLevels(analyser, bounds, minimumFrequencyHz, maximumFrequencyHz);
+    const auto line = spectrumLinePath(levels, bounds);
+    const auto fill = closeSpectrumToBottom(line, bounds);
+
+    graphics.setColour(juce::Colour(0x14ffc95e));
+    graphics.fillPath(fill);
+    graphics.setColour(juce::Colour(0x40ffc95e));
+    graphics.strokePath(line, juce::PathStrokeType(3.4f));
+    graphics.setColour(juce::Colour(0xf2ffc95e));
+    graphics.strokePath(line, juce::PathStrokeType(1.5f));
+}
+
+void drawSpectrumLegend(juce::Graphics& graphics, juce::Rectangle<float> bounds)
+{
+    const auto legendX = bounds.getRight() - 218.0f;
+    const auto legendY = bounds.getY() + 8.0f;
+    graphics.setColour(juce::Colour(0xaa080b0f));
+    graphics.fillRoundedRectangle(legendX - 8.0f, legendY - 4.0f, 216.0f, 34.0f, 5.0f);
+    graphics.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+
+    graphics.setColour(juce::Colour(0xff4fc9e8));
+    graphics.fillRoundedRectangle(legendX, legendY + 2.0f, 10.0f, 3.0f, 1.5f);
+    graphics.setColour(juce::Colours::white.withAlpha(0.85f));
+    graphics.drawText("input (pre)", static_cast<int>(legendX + 16.0f), static_cast<int>(legendY - 2.0f),
+                      180, 13, juce::Justification::left, false);
+
+    graphics.setColour(juce::Colour(0xffffc95e));
+    graphics.fillRoundedRectangle(legendX, legendY + 19.0f, 10.0f, 3.0f, 1.5f);
+    graphics.setColour(juce::Colours::white.withAlpha(0.85f));
+    graphics.drawText("processed output (post)", static_cast<int>(legendX + 16.0f),
+                      static_cast<int>(legendY + 13.0f), 190, 13, juce::Justification::left, false);
+}
 
 juce::String frequencyLabel(float frequencyHz)
 {
@@ -464,85 +617,35 @@ void SpectrumDisplayRenderer::drawSpectrum(juce::Graphics& graphics,
                                            float minimumFrequencyHz,
                                            float maximumFrequencyHz)
 {
-    if (analyser.getFrameCount() == 0)
+    drawInputSpectrum(graphics, bounds, analyser, minimumFrequencyHz, maximumFrequencyHz);
+}
+
+void SpectrumDisplayRenderer::drawPrePostSpectrum(juce::Graphics& graphics,
+                                                  juce::Rectangle<float> bounds,
+                                                  const SpectrumAnalyser& preAnalyser,
+                                                  const SpectrumAnalyser& postAnalyser,
+                                                  float minimumFrequencyHz,
+                                                  float maximumFrequencyHz,
+                                                  bool postEmphasised)
+{
+    if (&preAnalyser == &postAnalyser)
+    {
+        drawInputSpectrum(graphics, bounds, preAnalyser, minimumFrequencyHz, maximumFrequencyHz);
         return;
-
-    constexpr int columns = 240;
-    std::array<float, columns> levels {};
-    const auto numBins = analyser.getNumBins();
-
-    if (numBins <= 0)
-        return;
-
-    const auto binSpacing = std::max(1.0, analyser.getBinFrequency(1) - analyser.getBinFrequency(0));
-
-    for (int column = 0; column < columns; ++column)
-    {
-        const auto proportion = static_cast<float>(column) / static_cast<float>(columns - 1);
-        const auto x = bounds.getX() + proportion * bounds.getWidth();
-        const auto frequencyHz = SpectrumDisplayGeometry::xToFrequency(
-            x, bounds, minimumFrequencyHz, maximumFrequencyHz);
-        const auto bin = juce::jlimit(0, numBins - 1,
-                                      static_cast<int>(std::lround(frequencyHz / binSpacing)));
-        const auto magnitude = analyser.getMagnitude(bin);
-        const auto decibels = juce::Decibels::gainToDecibels(magnitude, -100.0f);
-        levels[static_cast<std::size_t>(column)] = std::clamp((decibels + 90.0f) / 90.0f, 0.0f, 1.0f);
     }
 
-    for (int pass = 0; pass < 2; ++pass)
+    if (postEmphasised)
     {
-        std::array<float, columns> smoothed {};
-
-        for (int column = 0; column < columns; ++column)
-        {
-            auto sum = 0.0f;
-            auto count = 0.0f;
-
-            for (int offset = -2; offset <= 2; ++offset)
-            {
-                const auto neighbour = column + offset;
-
-                if (neighbour < 0 || neighbour >= columns)
-                    continue;
-
-                sum += levels[static_cast<std::size_t>(neighbour)];
-                count += 1.0f;
-            }
-
-            smoothed[static_cast<std::size_t>(column)] = sum / count;
-        }
-
-        levels = smoothed;
+        drawInputSpectrum(graphics, bounds, preAnalyser, minimumFrequencyHz, maximumFrequencyHz);
+        drawOutputSpectrum(graphics, bounds, postAnalyser, minimumFrequencyHz, maximumFrequencyHz);
+    }
+    else
+    {
+        drawOutputSpectrum(graphics, bounds, postAnalyser, minimumFrequencyHz, maximumFrequencyHz);
+        drawInputSpectrum(graphics, bounds, preAnalyser, minimumFrequencyHz, maximumFrequencyHz);
     }
 
-    juce::Path spectrumLine;
-
-    for (int column = 0; column < columns; ++column)
-    {
-        const auto proportion = static_cast<float>(column) / static_cast<float>(columns - 1);
-        const auto x = bounds.getX() + proportion * bounds.getWidth();
-        const auto y = bounds.getBottom() - levels[static_cast<std::size_t>(column)] * bounds.getHeight();
-
-        if (column == 0)
-            spectrumLine.startNewSubPath(x, y);
-        else
-            spectrumLine.lineTo(x, y);
-    }
-
-    auto spectrumFill = spectrumLine;
-    spectrumFill.lineTo(bounds.getRight(), bounds.getBottom());
-    spectrumFill.lineTo(bounds.getX(), bounds.getBottom());
-    spectrumFill.closeSubPath();
-
-    juce::ColourGradient spectrumGradient(juce::Colour(0x4a4fc9e8),
-                                          bounds.getX(), bounds.getY(),
-                                          juce::Colour(0x064fc9e8),
-                                          bounds.getX(), bounds.getBottom(),
-                                          false);
-    graphics.setGradientFill(spectrumGradient);
-    graphics.fillPath(spectrumFill);
-    graphics.setColour(juce::Colour(0xff4fc9e8).withAlpha(0.85f));
-    graphics.strokePath(spectrumLine, juce::PathStrokeType(1.4f));
+    drawSpectrumLegend(graphics, bounds);
 }
 
 void SpectrumDisplayRenderer::drawBands(juce::Graphics& graphics,

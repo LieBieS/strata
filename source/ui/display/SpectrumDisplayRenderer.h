@@ -21,6 +21,13 @@ public:
                              const SpectrumAnalyser& analyser,
                              float minimumFrequencyHz,
                              float maximumFrequencyHz);
+    static void drawPrePostSpectrum(juce::Graphics& graphics,
+                                    juce::Rectangle<float> bounds,
+                                    const SpectrumAnalyser& preAnalyser,
+                                    const SpectrumAnalyser& postAnalyser,
+                                    float minimumFrequencyHz,
+                                    float maximumFrequencyHz,
+                                    bool postEmphasised = true);
     static void drawBands(juce::Graphics& graphics,
                           juce::Rectangle<float> bounds,
                           const BandVisualStateProvider& bandProvider,

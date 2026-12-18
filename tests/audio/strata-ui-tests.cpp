@@ -2,6 +2,7 @@
 
 #include "ui/display/SpectrumDisplayComponent.h"
 #include "ui/panels/ControlStripComponent.h"
+#include "ui/panels/BandControlPopupComponent.h"
 #include "strata-ui-tests.h"
 
 #include <cmath>
@@ -442,4 +443,81 @@ bool testControlStrip()
 
     return true;
 }
+
+bool testBandControlPopup()
+{
+    const juce::ScopedJuceInitialiser_GUI scopedJuceInitialiser;
+    auto processor = makeProcessor();
+
+    if (processor == nullptr)
+    {
+        std::fprintf(stderr, "band-popup: failed to create processor\n");
+        return false;
+    }
+
+    auto* controller = dynamic_cast<strata::BandInteractionController*>(processor.get());
+    auto* provider = dynamic_cast<strata::BandVisualStateProvider*>(processor.get());
+
+    if (controller == nullptr || provider == nullptr)
+    {
+        std::fprintf(stderr, "band-popup: processor does not expose UI interfaces\n");
+        return false;
+    }
+
+    strata::BandControlPopupComponent popup(*provider, *controller);
+    popup.setSize(strata::BandControlPopupComponent::preferredWidth,
+                  strata::BandControlPopupComponent::preferredHeight);
+    popup.setVisible(true);
+
+    controller->selectBand(0);
+    popup.refresh();
+    popup.controls().gainControl().setValue(3.5, juce::sendNotificationSync);
+
+    if (std::abs(provider->getVisualBandState(0).gainDb - 3.5f) > 0.03f)
+    {
+        std::fprintf(stderr, "band-popup: embedded control edit did not reach processor\n");
+        return false;
+    }
+
+    const auto second = controller->createPointBand(2400.0f, -4.0f);
+
+    if (second < 0)
+    {
+        std::fprintf(stderr, "band-popup: failed to create retarget band\n");
+        return false;
+    }
+
+    controller->selectBand(second);
+    popup.refresh();
+
+    if (std::abs(popup.controls().frequencyControl().getValue() - 2400.0) > 3.0
+        || std::abs(popup.controls().gainControl().getValue() + 4.0) > 0.03)
+    {
+        std::fprintf(stderr, "band-popup: selection change did not retarget embedded controls\n");
+        return false;
+    }
+
+    juce::Image image(juce::Image::ARGB, popup.getWidth(), popup.getHeight(), true);
+    {
+        juce::Graphics graphics(image);
+        popup.paint(graphics);
+    }
+
+    if (image.getPixelAt(popup.getWidth() / 2, popup.getHeight() / 2).getAlpha() == 0)
+    {
+        std::fprintf(stderr, "band-popup: component did not paint\n");
+        return false;
+    }
+
+    if (! popup.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))
+        || controller->getSelectedBand() != -1
+        || popup.isVisible())
+    {
+        std::fprintf(stderr, "band-popup: escape did not clear selection and close\n");
+        return false;
+    }
+
+    return true;
+}
+
 }
