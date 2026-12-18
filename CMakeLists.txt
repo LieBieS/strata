@@ -53,6 +53,7 @@ target_sources(Strata
         source/ui/display/BandContextMenu.cpp
         source/ui/panels/MultiBandAdjustmentController.cpp
         source/ui/panels/ControlStripComponent.cpp
+        source/ui/panels/BandControlPopupComponent.cpp
         source/ui/chrome/HeaderBarComponent.cpp
         source/ui/chrome/BottomBarComponent.cpp
         source/ui/chrome/ShortcutOverlayComponent.cpp

@@ -27,5 +27,10 @@ Plug-in state and parameter IDs are compatibility surfaces. Do not reuse an exis
 |---|---:|---|
 | 0.1.0 | 0 | Initial prototype state without an explicit schema version |
 | Current development | 1 | Add explicit state version; accept unversioned state as version 0 |
+| Current development | 1 | Keep `analyserPost` as a UI emphasis preference while pre and post analysers run simultaneously |
 
 The automated `state-compat` test covers current roundtrip, absent newer parameters, preserved extension fields and safe rejection of a future state version. It does not replace loading real sessions in target DAWs.
+
+## Analyser parameter note
+
+`analyserPost` remains in the parameter layout so older sessions, automation lanes and presets keep their stored values. It no longer selects a single analyser feed. Input and processed-output analysers are always captured. The stored value now controls only which trace is visually emphasised: post over pre when true, pre over post when false. This is a presentation preference and does not change audio processing.

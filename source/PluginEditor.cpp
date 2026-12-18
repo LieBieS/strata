@@ -4,20 +4,23 @@
 StrataAudioProcessorEditor::StrataAudioProcessorEditor(StrataAudioProcessor& audioProcessor)
     : AudioProcessorEditor(&audioProcessor),
       headerBar(audioProcessor),
-      spectrumDisplay(audioProcessor.getSpectrumAnalyser(), audioProcessor, &audioProcessor),
-      controlStrip(audioProcessor, audioProcessor),
+      spectrumDisplay(audioProcessor.getPreSpectrumAnalyser(), audioProcessor.getPostSpectrumAnalyser(),
+                      audioProcessor, &audioProcessor),
+      bandControlPopup(audioProcessor, audioProcessor),
       bottomBar(audioProcessor)
 {
     addAndMakeVisible(headerBar);
     addAndMakeVisible(spectrumDisplay);
-    addAndMakeVisible(controlStrip);
+    addChildComponent(bandControlPopup);
     addAndMakeVisible(bottomBar);
     addChildComponent(shortcutOverlay);
 
     headerBar.onShortcutListRequested = [this] { toggleShortcutOverlay(); };
     spectrumDisplay.onShortcutListRequested = [this] { toggleShortcutOverlay(); };
+    spectrumDisplay.setPostEmphasisProvider([&audioProcessor] { return audioProcessor.isAnalyserPostEnabled(); });
 
     setSize(1180, 730);
+    updateBandControlPopupVisibility();
     startTimerHz(30);
 }
 
@@ -42,7 +45,6 @@ void StrataAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(juce::Colour(0xff1d242e));
     g.drawHorizontalLine(67, 0.0f, static_cast<float>(getWidth()));
-    g.drawHorizontalLine(543, 0.0f, static_cast<float>(getWidth()));
     g.drawHorizontalLine(664, 0.0f, static_cast<float>(getWidth()));
 }
 
@@ -54,18 +56,41 @@ void StrataAudioProcessorEditor::toggleShortcutOverlay()
 void StrataAudioProcessorEditor::timerCallback()
 {
     if (auto* audioProcessor = dynamic_cast<StrataAudioProcessor*>(getAudioProcessor()))
-        audioProcessor->getSpectrumAnalyser().processFifo();
+    {
+        audioProcessor->getPreSpectrumAnalyser().processFifo();
+        audioProcessor->getPostSpectrumAnalyser().processFifo();
+    }
 
+    updateBandControlPopupVisibility();
     spectrumDisplay.repaint();
-    controlStrip.refresh();
+    bandControlPopup.refresh();
     headerBar.refresh();
+}
+
+void StrataAudioProcessorEditor::updateBandControlPopupVisibility()
+{
+    auto shouldShow = false;
+
+    if (auto* audioProcessor = dynamic_cast<StrataAudioProcessor*>(getAudioProcessor()))
+    {
+        const auto selected = audioProcessor->getSelectedBand();
+        shouldShow = selected >= 0 && audioProcessor->getVisualBandState(selected).active;
+    }
+
+    if (bandControlPopup.isVisible() != shouldShow)
+        bandControlPopup.setVisible(shouldShow);
 }
 
 void StrataAudioProcessorEditor::resized()
 {
     headerBar.setBounds(0, 25, getWidth(), 42);
-    spectrumDisplay.setBounds(0, 67, getWidth(), 478);
-    controlStrip.setBounds(0, 545, getWidth(), 120);
+    spectrumDisplay.setBounds(0, 67, getWidth(), 598);
+    const auto popupWidth = juce::jmin(strata::BandControlPopupComponent::preferredWidth,
+                                  juce::jmax(320, getWidth() - 96));
+    const auto popupHeight = strata::BandControlPopupComponent::preferredHeight;
+    const auto popupX = getWidth() >= 1100 ? 48 : 12;
+    bandControlPopup.setBounds(popupX, spectrumDisplay.getBottom() - popupHeight - 12,
+                               popupWidth, popupHeight);
     bottomBar.setBounds(0, 665, getWidth(), 40);
     shortcutOverlay.setBounds(getLocalBounds());
 }

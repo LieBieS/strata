@@ -11,12 +11,19 @@ namespace strata
 {
 namespace linearphase
 {
+// Fixed convolution partition size. A smaller partition lowers algorithmic
+// latency but increases FFT scheduling cost; 256 samples is the compromise
+// used throughout the linear phase extraction engine.
 constexpr int partitionSize = 256;
 constexpr int fftSize = partitionSize * 2;
 constexpr int fftOrder = 9;
 constexpr int maximumTaps = 4097;
 constexpr int maximumSegments = (maximumTaps + partitionSize - 1) / partitionSize;
 
+// Designs a linear phase band-pass as the difference of two ideal sinc
+// low-pass responses. Disabled edges degenerate to an impulse rather than a
+// very wide filter, so full range extraction can remain numerically close to
+// transparent even with a finite kernel.
 inline void designWindowedSincBandPass(float lowFrequencyHz,
                                        float highFrequencyHz,
                                        int numTaps,
@@ -61,6 +68,9 @@ inline void designWindowedSincBandPass(float lowFrequencyHz,
                              / (pi * static_cast<double>(offset));
         }
 
+        // Blackman windowing trades transition width for strong stopband
+        // rejection. That trade is appropriate here because region leakage
+        // is more audible than a slightly wider crossover transition.
         const auto window = 0.42
                             - 0.5 * std::cos(2.0 * pi * static_cast<double>(index) / static_cast<double>(taps - 1))
                             + 0.08 * std::cos(4.0 * pi * static_cast<double>(index) / static_cast<double>(taps - 1));
@@ -76,6 +86,10 @@ inline void designWindowedSincBandPass(float lowFrequencyHz,
     else if (lowActive)
         measurementFrequency = std::sqrt(low * nyquist);
 
+    // Windowed sinc truncation does not guarantee exact unity at any
+    // particular frequency. Normalising at a representative in band frequency
+    // keeps neutral region reconstruction centred around unity instead of
+    // accumulating a broadband level error.
     if (measurementFrequency > 0.0 && measurementFrequency < nyquist)
     {
         auto real = 0.0;
@@ -100,6 +114,9 @@ inline void designWindowedSincBandPass(float lowFrequencyHz,
     }
 }
 
+// Frequency domain representation of one long kernel split into fixed size
+// partitions. Pre-transforming the kernel once per design removes that FFT
+// cost from the steady state sample loop.
 class PartitionedFilterSpectrum
 {
 public:
@@ -139,6 +156,12 @@ private:
     int numSegments = 0;
 };
 
+// One stateful partitioned convolution stream.
+//
+// Input spectra are retained in a ring so each output partition can multiply
+// several current and historical input blocks by successive kernel segments.
+// This spreads the cost of a kernel up to 4097 taps across small 512 point
+// transforms instead of requiring one very large convolution per block.
 class PartitionedConvolutionStream
 {
 public:
@@ -166,6 +189,10 @@ public:
     {
         auto output = 0.0f;
 
+        // The queue is preloaded with one partition of zeros at reset. That
+        // fixed offset is the algorithmic latency reported in addition to
+        // half the kernel length, and it keeps FFT block production aligned
+        // with sample consumption.
         if (queueCount > 0)
         {
             output = outputQueue[static_cast<std::size_t>(queueRead)];
@@ -187,6 +214,10 @@ public:
         return output;
     }
 
+    // Maintains input history for a stream whose output is not currently
+    // needed. This is essential during non transitioning operation: the
+    // inactive lane must already contain the correct recent input if a range
+    // crossfade starts later.
     float processInputOnly(float input) noexcept
     {
         if (queueCount > 0)
@@ -210,6 +241,9 @@ public:
         return 0.0f;
     }
 
+    // Drops queued output belonging to an older kernel. Without this step a
+    // range change would crossfade into a tail of the previous filter rather
+    // than into output genuinely produced by the new kernel.
     void invalidateQueuedOutput() noexcept
     {
         for (int index = 0; index < queueCount; ++index)
@@ -314,6 +348,12 @@ private:
     int queueCount = 0;
 };
 
+// Multi-stream linear phase region extractor with click safe kernel changes.
+//
+// Two complete filter lanes are maintained. While one lane sounds, the other
+// is fed input only; a range change can therefore crossfade to an already
+// warmed convolution instead of restarting from silence. Four streams cover
+// stereo audio plus stereo detector extraction.
 class LinearPhaseExtractionFilter
 {
 public:
@@ -399,6 +439,9 @@ public:
     {
         const auto stream = static_cast<std::size_t>(std::clamp(streamIndex, 0, maximumStreams - 1));
 
+        // Outside transitions the inactive lane deliberately discards output
+        // after updating input spectra. That halves inverse transform cost
+        // while preserving the history needed for a later click safe switch.
         if (! transitionActive)
         {
             auto& activeStream = lanes[static_cast<std::size_t>(activeLane)].streams[stream];
@@ -426,6 +469,9 @@ public:
             ++seenStreamCount;
         }
 
+        // A new convolution cannot produce valid output immediately because
+        // its overlap history is still being built. Source output is used
+        // during warmup instead of crossfading towards zeros.
         if (streamWarmupSamples[stream] > 0)
         {
             --streamWarmupSamples[stream];
@@ -443,6 +489,9 @@ public:
             ++completedStreamCount;
         }
 
+        // Streams can be exercised in different orders or not at all during
+        // a transition. The timeout prevents one unseen detector stream from
+        // pinning the extractor in transition state forever.
         const auto transitionTimedOut = transitionSamples
                                         >= partitionSize * 2 + crossfadeLength + partitionSize * 4;
 
