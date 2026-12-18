@@ -125,7 +125,7 @@ void configureDemonstrationState(juce::AudioProcessor& processor)
         setParameter(processor, prefix + "Threshold", point.threshold);
     }
 
-    setParameter(processor, "analyserPost", 0.0f);
+    setParameter(processor, "analyserPost", 1.0f);
     setParameter(processor, "inputGain", 0.0f);
     setParameter(processor, "outputGain", -0.5f);
     setParameter(processor, "dryWet", 100.0f);
@@ -199,7 +199,7 @@ juce::String captionForTime(float time)
     if (time < 3.5f)
         return "Strata dynamic EQ and saturation";
     if (time < 8.5f)
-        return "Adaptive regions reacting to the programme";
+        return "Adaptive regions and pre/post analysis";
     if (time < 13.5f)
         return "Moving a precision band";
     if (time < 18.5f)
@@ -207,7 +207,7 @@ juce::String captionForTime(float time)
     if (time < 24.5f)
         return "Driving tube saturation in the mid band";
     if (time < 29.5f)
-        return "Global tone, blend and output control";
+        return "Mid/side routing, blend and output control";
     return "Back to the finished mix state";
 }
 
