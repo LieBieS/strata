@@ -8,7 +8,16 @@ namespace strata
 SpectrumDisplayComponent::SpectrumDisplayComponent(SpectrumAnalyser& analyserToUse,
                                                    const BandVisualStateProvider& bandProviderToUse,
                                                    BandInteractionController* interactionControllerToUse)
-    : analyser(analyserToUse),
+    : SpectrumDisplayComponent(analyserToUse, analyserToUse, bandProviderToUse, interactionControllerToUse)
+{
+}
+
+SpectrumDisplayComponent::SpectrumDisplayComponent(SpectrumAnalyser& preAnalyserToUse,
+                                                   SpectrumAnalyser& postAnalyserToUse,
+                                                   const BandVisualStateProvider& bandProviderToUse,
+                                                   BandInteractionController* interactionControllerToUse)
+    : preAnalyser(preAnalyserToUse),
+      postAnalyser(postAnalyserToUse),
       bandProvider(bandProviderToUse),
       interactionController(interactionControllerToUse)
 {
@@ -26,6 +35,11 @@ SpectrumDisplayComponent::SpectrumDisplayComponent(SpectrumAnalyser& analyserToU
     numericEntry.addListener(this);
     numericEntry.setTitle("Exact frequency entry");
     addChildComponent(numericEntry);
+}
+
+void SpectrumDisplayComponent::setPostEmphasisProvider(std::function<bool()> provider)
+{
+    postEmphasisProvider = std::move(provider);
 }
 
 float SpectrumDisplayComponent::frequencyToX(float frequencyHz, juce::Rectangle<float> bounds) noexcept
@@ -198,8 +212,10 @@ void SpectrumDisplayComponent::paint(juce::Graphics& graphics)
 {
     auto bounds = getPlotBounds();
     graphics.fillAll(juce::Colour(0xff131820));
-    SpectrumDisplayRenderer::drawSpectrum(graphics, bounds, analyser,
-                                          minimumFrequencyHz, maximumFrequencyHz);
+    const auto postEmphasised = postEmphasisProvider == nullptr || postEmphasisProvider();
+    SpectrumDisplayRenderer::drawPrePostSpectrum(graphics, bounds, preAnalyser, postAnalyser,
+                                                 minimumFrequencyHz, maximumFrequencyHz,
+                                                 postEmphasised);
     SpectrumDisplayRenderer::drawGrid(graphics, bounds,
                                       minimumFrequencyHz, maximumFrequencyHz, displayRangeDb);
     SpectrumDisplayRenderer::drawBands(graphics, bounds, bandProvider, interactionController,
@@ -489,6 +505,13 @@ void SpectrumDisplayComponent::mouseWheelMove(const juce::MouseEvent& event,
 
 bool SpectrumDisplayComponent::keyPressed(const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::escapeKey && interactionController != nullptr
+        && interactionController->getSelectedBand() >= 0)
+    {
+        interactionController->selectBand(-1);
+        return true;
+    }
+
     if (key.getTextCharacter() == '?')
     {
         if (onShortcutListRequested != nullptr)
@@ -734,7 +757,7 @@ void SpectrumDisplayComponent::drawLegend(juce::Graphics& graphics) const
                           juce::Justification::centredLeft, false);
     };
 
-    auto lineY = 8.0f;
+    auto lineY = getPlotBounds().getY() + 42.0f;
 
     if (! regionNumbers.isEmpty())
         drawLine(regionNumbers, juce::String(juce::CharPointer_UTF8("REGION BANDS \xC2\xB7 STRATA")), lineY);

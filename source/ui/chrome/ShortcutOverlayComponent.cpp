@@ -64,7 +64,7 @@ void ShortcutOverlayComponent::paint(juce::Graphics& graphics)
 
     graphics.setColour(juce::Colour(0xff8593a5));
     graphics.setFont(juce::Font { juce::FontOptions(11.0f) });
-    graphics.drawText("Every display action is also available from a context menu or the selected-band strip.",
+    graphics.drawText("Every display action is also available from a context menu or the selected-band popup.",
                       content.getX(), content.getY() + 27, content.getWidth(), 16,
                       juce::Justification::left, false);
 
@@ -110,7 +110,7 @@ void ShortcutOverlayComponent::paint(juce::Graphics& graphics)
 
     drawSection(graphics, "HELP", {
         { "?", "Show or hide this shortcut list" },
-        { "Escape", "Close this list or cancel numeric entry" }
+        { "Escape", "Close this list, numeric entry or band popup" }
     }, content, y);
 }
 

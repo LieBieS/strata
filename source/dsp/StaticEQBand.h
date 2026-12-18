@@ -8,6 +8,10 @@
 
 namespace strata
 {
+// Lightweight stereo static EQ node retained for measurement and simple
+// processing paths. Unlike PointDynamicsBand it has no detector machinery,
+// which keeps its behaviour easier to validate against analytic filter
+// responses.
 class StaticEQBand
 {
 public:
@@ -118,6 +122,10 @@ public:
 
         const auto numChannels = std::min(buffer.getNumChannels(), maximumChannels);
 
+        // Smoothing frequency or Q means coefficients genuinely change every
+        // sample. The slow path accepts that cost only during transitions;
+        // settled processing updates coefficients once per channel outside
+        // the sample loop.
         if (frequencySmoothed.isSmoothing() || qSmoothed.isSmoothing() || gainSmoothed.isSmoothing())
         {
             for (int sample = 0; sample < numSamples; ++sample)

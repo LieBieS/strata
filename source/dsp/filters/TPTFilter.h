@@ -5,6 +5,10 @@
 
 namespace strata
 {
+// Topology preserving transform filters integrate the analogue prototype
+// with the trapezoidal rule while preserving the feedback topology. Unlike a
+// direct form biquad, they remain stable and well behaved when coefficients
+// are modulated rapidly, which is essential for dynamic EQ.
 struct TPTBellState
 {
     double integrator1 = 0.0;
@@ -34,6 +38,10 @@ public:
         updateCoefficients();
     }
 
+    // The bell is formed as input plus a scaled band output. That topology
+    // reaches exactly unity away from the centre frequency and makes neutral
+    // gain collapse numerically to a bypass rather than merely approximating
+    // it through cancellation.
     float processSample(float input, TPTBellState& state) const noexcept
     {
         const auto inputDouble = static_cast<double>(input);
@@ -41,6 +49,9 @@ public:
         const auto band = a1 * state.integrator1 + a2 * inputMinusLowState;
         const auto low = state.integrator2 + a2 * state.integrator1 + a3 * inputMinusLowState;
 
+        // The doubled output minus previous state form is the zero delay
+        // feedback integrator update. It embeds the trapezoidal integration
+        // step without introducing an extra unit of feedback latency.
         state.integrator1 = 2.0 * band - state.integrator1;
         state.integrator2 = 2.0 * low - state.integrator2;
 
@@ -53,6 +64,10 @@ private:
         static constexpr auto pi = 3.14159265358979323846264338327950288;
 
         const auto cappedFrequency = std::min(frequencyHz, sampleRate * 0.49);
+        // The tangent term is bilinear frequency prewarping. It places the
+        // centre frequency correctly near the top of the band instead of
+        // letting the discrete time frequency response compress towards
+        // Nyquist as an unprewarped design would.
         const auto g = std::tan(pi * cappedFrequency / sampleRate);
 
         damping = 1.0 / q;
@@ -73,6 +88,9 @@ private:
     double bandGain = 0.0;
 };
 
+// Stateful single channel convenience wrapper. Coefficients and state are
+// kept separate above so multichannel code can share coefficient calculation
+// while preserving independent integrator memory per channel.
 class TPTBellFilter
 {
 public:

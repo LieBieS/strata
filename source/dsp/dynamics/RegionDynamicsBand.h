@@ -20,6 +20,9 @@ public:
     virtual float getRegionGainReductionDb(int index) const = 0;
     virtual float getRegionEnvelopeDb(int index) const = 0;
 };
+// Plain block scoped settings for one extracted frequency region. Region
+// bands have both static and dynamic gain because their extracted slice is
+// later reconstructed as an additive delta by AudioEngine.
 struct RegionDynamicsSettings
 {
     float lowFrequencyHz = 20.0f;
@@ -48,6 +51,13 @@ struct RegionDynamicsSettings
     int linearPhaseTaps = 2049;
 };
 
+// Dynamics processor for one frequency region.
+//
+// Extraction and gain application are split into separate calls. AudioEngine
+// needs the untouched extracted slice as a reference so it can convert the
+// processed slice into an additive delta. This class therefore exposes the
+// intermediate representation instead of hiding extraction inside
+// processBlock().
 class RegionDynamicsBand
 {
 public:
@@ -119,6 +129,11 @@ public:
         currentEnvelopeDb.store(-100.0f, std::memory_order_relaxed);
     }
 
+    // Extract matching regions from audio and detector inputs. Separate
+    // minimum phase filters are required because their input histories are
+    // different. Linear phase mode instead uses additional convolution
+    // streams, indexed after the audio streams, so independent detector
+    // material can share exactly the same kernel and latency.
     void extractBlock(const juce::AudioBuffer<float>& audioInput,
                       juce::AudioBuffer<float>& audioOutput,
                       const juce::AudioBuffer<float>& detectorInput,
@@ -162,6 +177,10 @@ public:
                 const auto audioValue = audioSources[channelIndex][sample];
                 const auto detectorValue = detectorSources[channelIndex][sample];
 
+                // When internal detector input is the same buffer as audio
+                // input, reuse the already convolved sample. Running the same
+                // convolution twice would double cost and can introduce a
+                // needless stream synchronisation edge during kernel changes.
                 if (useLinearPhase)
                 {
                     audioDestinations[channelIndex][sample] = linearPhaseExtractor.processSample(channel, audioValue);
@@ -180,6 +199,10 @@ public:
         }
     }
 
+    // Applies one stereo-linked gain trajectory to the already extracted
+    // region slice. No crossover reconstruction happens here; reconstruction
+    // is deliberately owned by AudioEngine because it must account for mute,
+    // solo, saturation and overlapping regions.
     void processBlock(const juce::AudioBuffer<float>& detectorBuffer,
                       juce::AudioBuffer<float>& audioBuffer,
                       int maximumNumSamples) noexcept
@@ -212,6 +235,9 @@ public:
             const auto envelopeDb = juce::Decibels::gainToDecibels(envelope, -100.0f);
             auto dynamicGainDb = 0.0;
 
+            // Mode 2 uses the conventional threshold, ratio and knee gain
+            // computer. Mode 1 instead uses the simpler signed DynEQ target;
+            // both ultimately become one gain multiplier on the region slice.
             if (currentSettings.dynamicsMode == 2)
             {
                 dynamicGainDb = GainComputer::computeGainDb(envelopeDb,
@@ -261,6 +287,10 @@ public:
 private:
     static constexpr int meterFifoCapacity = 128;
 
+    // Meter readings cross to the UI through a drop oldest style single
+    // producer ring. Accuracy of the current visual trend matters more than
+    // lossless delivery of every block, while blocking is not acceptable on
+    // the audio thread.
     void pushMeterReading(float gainReductionDb, float envelopeDb) noexcept
     {
         const auto write = meterFifoWriteIndex.load(std::memory_order_relaxed);

@@ -15,6 +15,14 @@
 
 namespace strata
 {
+// Coordinates the complete realtime processing graph for one Strata instance.
+//
+// The processor shell owns parameter lifecycle and host interaction; this
+// engine owns sample routing, latency bookkeeping, band DSP objects and all
+// audio thread work buffers. Once prepare() has run, process() must not
+// allocate or take locks. Any control data crossing from the UI or parameter
+// thread is therefore either copied into POD settings for one block or
+// exchanged through atomics and lock free fifos.
 class AudioEngine final
 {
 public:
@@ -29,7 +37,9 @@ public:
 
     BandModel& getBandModel() noexcept { return bands; }
     const BandModel& getBandModel() const noexcept { return bands; }
-    SpectrumAnalyser& getSpectrumAnalyser() noexcept { return spectrumAnalyser; }
+    SpectrumAnalyser& getSpectrumAnalyser() noexcept { return postSpectrumAnalyser; }
+    SpectrumAnalyser& getPreSpectrumAnalyser() noexcept { return preSpectrumAnalyser; }
+    SpectrumAnalyser& getPostSpectrumAnalyser() noexcept { return postSpectrumAnalyser; }
 
     void updateCachedBandBits(int index,
                               BandParameterKind changedKind = BandParameterKind::none,
@@ -47,6 +57,9 @@ public:
     float getRegionEnvelopeDb(int index) const noexcept;
 
 private:
+    // Immutable per block routing context. Freezing these decisions before
+    // the pipeline starts prevents a parameter update from changing latency
+    // coordinates or solo behaviour halfway through a buffer.
     struct ProcessingFrame
     {
         juce::AudioBuffer<float>& mainBuffer;
@@ -98,6 +111,10 @@ private:
     PointDynamicsSettings pointSettingsForBand(int index) const noexcept;
     void reportLatencySamples(int latencySamples) noexcept;
 
+    // parameters is a reference to processor owned atomic value slots. The
+    // engine never takes ownership of parameter lifetime, which keeps the
+    // threading contract explicit: host parameter objects must outlive the
+    // audio engine.
     ProcessorParameterValues& parameters;
     std::function<void(int)> latencyChangedCallback;
 
@@ -106,10 +123,15 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> wetSmoothed { 1.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassMixSmoothed { 0.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> bypassCompensationSmoothed { 1.0f };
+    // Every buffer below is preallocated in prepare(). They are members
+    // rather than locals so the audio callback never depends on the JUCE or
+    // system allocator, and so recursive DSP state never aliases a temporary
+    // whose lifetime accidentally ends inside the callback.
     juce::AudioBuffer<float> dryBuffer;
     juce::AudioBuffer<float> inputBuffer;
     BandModel bands;
-    SpectrumAnalyser spectrumAnalyser;
+    SpectrumAnalyser preSpectrumAnalyser;
+    SpectrumAnalyser postSpectrumAnalyser;
     std::array<PointDynamicsBand, BandModel::maxBands> pointDynamicsBands;
     std::array<RegionDynamicsBand, BandModel::maxBands> regionDynamicsBands;
     std::array<juce::AudioBuffer<float>, BandModel::maxBands> regionBandBuffers;
@@ -131,6 +153,10 @@ private:
     IntegerBlockDelayLine lookaheadDelayLine;
     IntegerBlockDelayLine sidechainDelayLine;
     IntegerBlockDelayLine bypassDelayLine;
+    // Cached masks collapse inexpensive yes/no routing decisions into a
+    // single relaxed load on the audio thread. They are optimisation state,
+    // not authoritative parameter state, and can always be rebuilt from the
+    // parameter atomics.
     std::atomic<std::uint32_t> cachedActiveBandBits { 0 };
     std::atomic<std::uint32_t> cachedRegionBandBits { 0 };
     std::atomic<std::uint32_t> cachedStaticParameterBits { 0 };
@@ -142,6 +168,10 @@ private:
     double preparedSampleRate = 0.0;
     double smoothedCpuLoad = 0.0;
     std::atomic<float> cpuLoadPercentage { 0.0f };
+    // Latency and mode transition state is deliberately explicit. Linear
+    // phase changes alter the latency reported to the host, so the engine
+    // separates the currently sounding configuration from the pending target
+    // until the output has been faded through silence.
     int maximumDynamicsLookaheadSamples = 0;
     int lookaheadLatencySamples = 0;
     std::atomic<int> preparedSaturationLatencySamples { 0 };
