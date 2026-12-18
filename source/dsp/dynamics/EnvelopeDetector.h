@@ -11,6 +11,10 @@ enum class DetectorMode
     rms
 };
 
+// One pole attack and release detector shared by point and region bands.
+// A single stereo-linked envelope is intentional: independent channel gains
+// would pull the stereo image towards whichever channel happened to contain
+// the transient.
 class EnvelopeDetector
 {
 public:
@@ -44,11 +48,19 @@ public:
 
     float processSample(float input) noexcept
     {
+        // RMS mode squares before smoothing and square roots after smoothing.
+        // That ordering is important: it estimates power over the attack or
+        // release interval, rather than merely smoothing rectified magnitude
+        // and under-reading dense material.
         const auto detected = mode == DetectorMode::rms
                               ? static_cast<double>(input) * static_cast<double>(input)
                               : std::abs(static_cast<double>(input));
         auto effectiveReleaseCoefficient = releaseCoefficient;
 
+        // Auto release compares short term activity with a slower long term
+        // baseline. Transient dense material receives a faster recovery so
+        // gain reduction can reset before the next hit, while steady material
+        // receives a slower recovery that avoids pumping.
         if (autoReleaseEnabled)
         {
             shortAverage += shortAverageCoefficient * (detected - shortAverage);
@@ -56,6 +68,9 @@ public:
 
             const auto activity = shortAverage / std::max(1.0e-9, longAverage);
             const auto rawTransient = std::clamp((activity - 1.25) * 0.75, 0.0, 1.0);
+            // The transient measure attacks immediately but decays slowly.
+            // A single hit therefore influences the following release tail
+            // instead of causing only one sample of fast release.
             transientMeasure = rawTransient > transientMeasure
                              ? rawTransient
                              : rawTransient + transientDecayCoefficient * (transientMeasure - rawTransient);
@@ -66,6 +81,9 @@ public:
             effectiveReleaseCoefficient = std::exp(-1.0 / (sampleRate * effectiveReleaseMs / 1000.0));
         }
 
+        // Attack and release are selected by the direction of envelope
+        // movement. This one pole form is inexpensive, stable under control
+        // changes and has the musically expected exponential release shape.
         const auto coefficient = detected > envelope ? attackCoefficient : effectiveReleaseCoefficient;
         envelope = detected + coefficient * (envelope - detected);
 

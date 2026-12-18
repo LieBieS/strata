@@ -11,6 +11,10 @@
 
 namespace strata
 {
+// Frequency analysis for the UI, deliberately split into a realtime safe
+// producer and a heavier consumer. pushSamples() may run on the audio thread,
+// but processFifo() and the FFT are expected to run from a timer or display
+// thread. The fifo is the only coupling between those contexts.
 class SpectrumAnalyser
 {
 public:
@@ -37,6 +41,9 @@ public:
         frameCount.store(0, std::memory_order_relaxed);
     }
 
+    // The analyser displays a mono spectrum, so channels are averaged at the
+    // producer edge. This keeps the fifo small and avoids repeating the same
+    // channel reduction work in every later FFT frame.
     void pushSamples(const juce::AudioBuffer<float>& buffer, int maximumSamples = -1) noexcept
     {
         const auto numSamples = maximumSamples >= 0 ? std::min(buffer.getNumSamples(), maximumSamples)
@@ -61,6 +68,10 @@ public:
         });
     }
 
+    // Drain every sample already present in the fifo before considering a
+    // frame. If the display thread is delayed it may receive several audio
+    // blocks at once; preserving all of them keeps the sample stream
+    // continuous, whereas reading only one block would silently skip time.
     void processFifo() noexcept
     {
         auto numNewSamples = 0;
@@ -87,6 +98,10 @@ public:
         samplesCaptured = std::min(samplesCaptured + numNewSamples, fftSize);
         samplesSinceFrame += numNewSamples;
 
+        // Frames are produced at half window overlap. Overlap keeps the
+        // display responsive without multiplying FFT cost by the full input
+        // rate, and the initial fill gate prevents a spectrum calculated
+        // mostly from reset silence.
         if (samplesCaptured < fftSize || samplesSinceFrame < hopSize)
             return;
 
@@ -115,6 +130,10 @@ public:
     }
 
 private:
+    // recentSamples is a ring for cheap capture, but the FFT needs linear
+    // time order. The rotation is therefore done only once per frame rather
+    // than for every pushed sample. The spare half of fftBuffer is required
+    // by JUCE's packed real FFT layout and is explicitly zeroed.
     void produceFrame() noexcept
     {
         for (int index = 0; index < fftSize; ++index)
@@ -127,6 +146,10 @@ private:
         window.multiplyWithWindowingTable(fftBuffer.data(), static_cast<std::size_t>(fftSize));
         fft.performRealOnlyForwardTransform(fftBuffer.data(), true);
 
+        // Per bin exponential smoothing hides frame to frame flutter in the
+        // UI. It is intentionally modest because the analyser must still show
+        // fast dynamic EQ behaviour rather than appearing disconnected from
+        // the audio being processed.
         constexpr float smoothingAmount = 0.35f;
 
         for (int bin = 0; bin < numSpectrumBins; ++bin)

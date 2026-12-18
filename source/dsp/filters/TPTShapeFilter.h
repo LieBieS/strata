@@ -18,6 +18,11 @@ enum class TPTShape
     bandPass
 };
 
+// Simultaneous low, band and high outputs from one state variable core.
+// Deriving related shapes from the same integrator states is not just an
+// optimisation: it keeps mixed shelf, notch and band-pass combinations phase
+// coherent because every component observes the same nonlinear feedback
+// topology and state trajectory.
 class TPTStateVariableFilter
 {
 public:
@@ -84,6 +89,9 @@ private:
     double integrator2 = 0.0;
 };
 
+// First order TPT section used where the desired slope is odd or where a
+// gentle tilt split is needed. It exposes low and high outputs from the same
+// state so complementary reconstruction remains exact.
 class TPTOnePoleFilter
 {
 public:
@@ -134,6 +142,10 @@ private:
     double state = 0.0;
 };
 
+// Unified runtime representation of every point EQ shape. Keeping one class
+// avoids duplicating parameter clamping and state management across shape
+// specific processors, while the switch makes the selected topology explicit
+// at the sample boundary.
 class TPTShapeFilter
 {
 public:
@@ -183,6 +195,10 @@ public:
             case TPTShape::bell:
                 return bell.processSample(input);
 
+            // Shelf responses are weighted sums of simultaneous SVF outputs.
+            // The band term is scaled by sqrt(gain) divided by Q so the shelf
+            // corner shape and resonance track the user's Q control without
+            // changing the low or high asymptotic gain.
             case TPTShape::lowShelf:
             {
                 const auto outputs = stateVariable.processSample(input);
@@ -228,6 +244,10 @@ public:
 private:
     static constexpr std::size_t maximumCutSections = 4;
 
+    // Higher order cuts are cascades of a first order section for odd orders
+    // plus Butterworth second order sections. Butterworth section Q values are
+    // used because the product then has the expected maximally flat passband;
+    // repeating one naive Q would overemphasise or round the corner.
     static double butterworthQ(int order, std::size_t sectionIndex) noexcept
     {
         static constexpr double order2[] = { 0.7071067811865476 };
@@ -273,6 +293,9 @@ private:
             cutSections[section].setParameters(frequencyHz, butterworthQ(order, section));
     }
 
+    // Slopes are quantised to whole first order units. This is a deliberate
+    // topology constraint: continuously variable filter order has no simple
+    // stable state preserving implementation in this cascade.
     int cutOrder() const noexcept
     {
         return std::clamp(static_cast<int>(std::lround(static_cast<double>(slopeDbPerOctave) / 6.0)), 1, 8);

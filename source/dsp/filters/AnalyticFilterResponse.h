@@ -7,6 +7,9 @@
 
 namespace strata
 {
+// Frequency ratio in the bilinear warped domain. Tests compare the runtime
+// TPT filters against this oracle because it models the same prewarped
+// topology rather than a merely similar RBJ biquad approximation.
 inline double warpedFrequencyRatio(double frequencyHz,
                                    double centreFrequencyHz,
                                    double sampleRate) noexcept
@@ -38,6 +41,9 @@ inline int orderFromSlope(double slopeDbPerOctave) noexcept
     return std::clamp(static_cast<int>(std::lround(slopeDbPerOctave / 6.0)), 1, 8);
 }
 
+// Closed form magnitude of the additive band topology used by the runtime
+// bell. Deriving the oracle from the same topology catches implementation
+// errors that comparison against a generic cookbook bell would mask.
 inline double analyticBellMagnitude(double frequencyHz,
                                     double centreFrequencyHz,
                                     double q,
@@ -60,6 +66,9 @@ inline double analyticBellMagnitude(double frequencyHz,
     return std::sqrt(responseReal * responseReal + responseImaginary * responseImaginary);
 }
 
+// Measurement oracle for automated tests. These functions are intentionally
+// independent of the recursive runtime state so tests validate the intended
+// frequency response, not just that the implementation agrees with itself.
 inline double analyticShapeMagnitude(TPTShape shape,
                                      double frequencyHz,
                                      double centreFrequencyHz,

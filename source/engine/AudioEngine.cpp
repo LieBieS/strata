@@ -3,8 +3,21 @@
 #include <limits>
 
 
+// ============================================================================
+// Realtime support utilities
+//
+// Everything in this translation unit is written for the audio callback: no
+// allocation, locking or blocking after prepare(). Parameter atomics are read
+// once per block where possible, while sample accurate control movement is
+// reconstructed with smoothers rather than by relying on host automation
+// timestamps.
+// ============================================================================
+
 namespace
 {
+// Twenty milliseconds is short enough to feel immediate in the interface,
+// yet long enough to hide block quantisation and prevent zipper noise when
+// gains or mix controls are automated.
 constexpr double smoothingSeconds = 0.02;
 
 bool isSettledAt(const juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative>& value,
@@ -19,6 +32,10 @@ bool isSettledAt(const juce::SmoothedValue<float, juce::ValueSmoothingTypes::Lin
     return ! value.isSmoothing() && juce::approximatelyEqual(value.getTargetValue(), target);
 }
 
+// Multiplicative smoothing is used for dB style gain parameters so equal
+// control intervals produce perceptually even level movement. The settled
+// fast path deliberately consumes one smoother value per block and applies a
+// single vectorised gain instead of paying a per sample smoother cost forever.
 template <typename SmoothedValueType>
 void applySmoothedGain(juce::AudioBuffer<float>& buffer, SmoothedValueType& smoothedGain)
 {
@@ -76,6 +93,10 @@ int routedChannel(BandRouting routing) noexcept
     return -1;
 }
 
+// Strata uses the unnormalised decode (mid + side, mid - side) after an
+// encode scaled by one half. That pair is exactly unity, while keeping the
+// side channel level consistent with the width conventions used by the
+// routing controls.
 void encodeMidSide(juce::AudioBuffer<float>& buffer, int numSamples)
 {
     if (buffer.getNumChannels() < 2)
@@ -110,6 +131,10 @@ void decodeMidSide(juce::AudioBuffer<float>& buffer, int numSamples)
     }
 }
 
+// Bands can operate in either stereo coordinates or mid/side coordinates.
+// These helpers convert a band-local copy only when the band routing domain
+// differs from the global processing domain, avoiding a matrix round trip
+// (and its numerical noise) for the common case where they already agree.
 void transformToRoutingDomain(juce::AudioBuffer<float>& buffer,
                               BandRouting routing,
                               bool processingMidSide,
@@ -132,6 +157,10 @@ void transformFromRoutingDomain(juce::AudioBuffer<float>& buffer,
         encodeMidSide(buffer, numSamples);
 }
 
+// Routed bands are extracted as a delta that is later added back to the
+// full signal. Clearing the unused channel makes the excluded mid/side or
+// left/right component exactly silent instead of relying on cancellation of
+// small numerical residue.
 void clearUnroutedChannel(juce::AudioBuffer<float>& buffer, BandRouting routing, int numSamples)
 {
     const auto channelToKeep = routedChannel(routing);
@@ -142,6 +171,10 @@ void clearUnroutedChannel(juce::AudioBuffer<float>& buffer, BandRouting routing,
     buffer.clear(1 - channelToKeep, 0, numSamples);
 }
 
+// Bypass gain matching uses mean square rather than peak level so dense
+// programme material is not matched to a momentary transient. The result is
+// intentionally approximate; it is a listening aid, not a measurement-grade
+// loudness normaliser.
 float measureMeanSquare(const juce::AudioBuffer<float>& buffer, int numSamples) noexcept
 {
     const auto channels = juce::jmin(buffer.getNumChannels(), 2);
@@ -337,8 +370,15 @@ int AudioEngine::getOversamplingFactor() const noexcept
     return factor;
 }
 
+// ============================================================================
+// Preparation and host visible latency
+// ============================================================================
+
 void AudioEngine::prepare(double sampleRate, int samplesPerBlock, int outputChannels)
 {
+    // All work buffers are allocated here because process() must remain
+    // allocation free. Channel count is capped at stereo even if a host
+    // exposes more output channels; Strata is fundamentally a stereo processor.
     preparedSampleRate = sampleRate;
     millisecondsPerSample = 1000.0 / sampleRate;
     levelSmoothingAmount = static_cast<float>(juce::jlimit(0.01, 1.0, samplesPerBlock / sampleRate * 10.0));
@@ -397,6 +437,10 @@ void AudioEngine::prepare(double sampleRate, int samplesPerBlock, int outputChan
     for (auto& buffer : regionDetectorBuffers)
         buffer.setSize(processingChannels, samplesPerBlock, false, false, true);
 
+    // The shared history delay is sized for the worst combination of
+    // lookahead, saturation and linear phase latency. Allocating for the
+    // maximum once means later feature switches never resize memory on the
+    // audio thread.
     maximumDynamicsLookaheadSamples = static_cast<int>(std::lround(sampleRate * 0.02));
     currentProcessingMode = usesLinearPhaseMode() ? 1 : 0;
     pendingProcessingMode = currentProcessingMode;
@@ -422,6 +466,10 @@ void AudioEngine::prepare(double sampleRate, int samplesPerBlock, int outputChan
     cpuLoadPercentage.store(0.0f, std::memory_order_relaxed);
 }
 
+// Parameter listener callbacks can arrive on the message thread while audio
+// is running. These bit masks are the audio thread's cheap snapshot of which
+// bands need consideration; the optional changed value lets a listener pass
+// the new value before the parameter atomic is guaranteed to be visible here.
 void AudioEngine::updateCachedBandBits(int index,
                                                 BandParameterKind changedKind,
                                                 float changedValue) noexcept
@@ -469,6 +517,9 @@ void AudioEngine::updateCachedBandBits(int index,
         cachedStaticParameterBits.fetch_and(~bit, std::memory_order_relaxed);
 }
 
+// Settings are copied into plain PODs once per band per block. That keeps
+// repeated atomic parameter loads and enum decoding out of the inner sample
+// loops and gives the DSP object one coherent view of the controls.
 strata::RegionDynamicsSettings AudioEngine::regionSettingsForBand(int index) const noexcept
 {
     const auto slot = static_cast<std::size_t>(index);
@@ -564,6 +615,11 @@ void AudioEngine::updateSmoothedControlTargets()
 
 }
 
+// Linear phase mode changes latency and convolution kernel length. They are
+// therefore not hard switched: a pending configuration is faded down, committed
+// at silence, then faded back in. Host visible latency is reported only at the
+// commit point so the host never compensates for a configuration that has not
+// actually reached the output yet.
 void AudioEngine::updatePendingProcessingMode() noexcept
 {
     const auto targetProcessingMode = usesLinearPhaseMode() ? 1 : 0;
@@ -595,6 +651,10 @@ void AudioEngine::updatePendingProcessingMode() noexcept
 
 }
 
+// Solo state is computed once per block because it changes routing behaviour
+// for every band. Audition is deliberately independent of solo: auditioning
+// means listening to the detector material, whereas soloing means listening
+// to the processed band itself.
 AudioEngine::PlaybackState AudioEngine::analysePlaybackState(std::uint32_t activeBandBits, std::uint32_t regionBandBits) const noexcept
 {
     auto regionSoloActive = false;
@@ -626,6 +686,10 @@ AudioEngine::PlaybackState AudioEngine::analysePlaybackState(std::uint32_t activ
     return { auditionActive, regionSoloActive || pointSoloActive };
 }
 
+// The sidechain is captured into engine owned memory before any processing.
+// Host bus buffers may be reused or disappear between callbacks, so no DSP
+// path is allowed to retain pointers to them. A missing sidechain is written
+// as silence rather than left as stale audio.
 void AudioEngine::captureSidechain(const juce::AudioBuffer<float>* sidechainBuffer, const AudioEngine::ProcessingFrame& frame)
 {
     if (frame.externalSidechainAvailable && sidechainBuffer != nullptr)
@@ -646,6 +710,10 @@ void AudioEngine::captureSidechain(const juce::AudioBuffer<float>* sidechainBuff
     sidechainDelayLine.writeBlock(sidechainInputBuffer);
 }
 
+// The main signal is first moved into the host latency coordinate system.
+// The shared delay line still retains newer input, which lets detector and
+// extraction paths deliberately read less delay in order to implement
+// lookahead while remaining sample aligned at the output.
 void AudioEngine::prepareMainInput(const AudioEngine::ProcessingFrame& frame)
 {
     if (frame.inputGainActive)
@@ -680,11 +748,32 @@ void AudioEngine::prepareMainInput(const AudioEngine::ProcessingFrame& frame)
 
 }
 
+// ============================================================================
+// Audio callback pipeline
+//
+// The order is load bearing:
+//   1. retain the untouched input for bypass and analyser taps
+//   2. move the main path into the reported latency coordinate system
+//   3. extract and process region bands as additive deltas
+//   4. process point bands serially in the remaining full spectrum
+//   5. restore audition, stereo and dry/wet routing domains
+//   6. perform any linear phase mode transition at silence
+//   7. apply output gain and latency aligned bypass
+//
+// Region processing must happen first because regions reconstruct their
+// spectral slices by subtraction. Point bands then operate on the already
+// updated full bandwidth signal. Reordering those stages would change both
+// detector behaviour and the interaction between overlapping bands.
+// ============================================================================
+
 void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
                           const juce::AudioBuffer<float>* sidechainBuffer,
                           bool externalSidechainAvailable,
                           int reportedLatencySamples)
 {
+    // Denormals are disabled for the whole callback. The recursive filters
+    // and one pole envelopes can otherwise decay into the denormal range and
+    // cause large, input dependent CPU spikes on some processors.
     juce::ScopedNoDenormals noDenormals;
     strata::BandModel::AudioCallbackScope audioCallbackScope(bands);
     bands.publishActiveBandMask();
@@ -695,10 +784,16 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
     for (int channel = 0; channel < numChannels; ++channel)
         inputBuffer.copyFrom(channel, 0, mainBuffer, channel, 0, numSamples);
 
+    // inputBuffer is deliberately captured before input gain, filtering,
+    // saturation or mid/side conversion. Bypass means the host input, not a
+    // partially processed approximation of it.
     bypassDelayLine.writeBlock(inputBuffer);
 
     const auto startTime = juce::Time::getHighResolutionTicks();
 
+    // The analyser tap is outside the processing path. Pushing samples here
+    // only fills a lock free fifo; the FFT itself is performed later on a
+    // non realtime caller so display work cannot extend this callback.
     preSpectrumAnalyser.pushSamples(mainBuffer);
 
     const auto msEncode = parameters.msEncodeParameter->load() >= 0.5f;
@@ -738,6 +833,9 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
         externalSidechainAvailable
     };
 
+    // From this point onward the ProcessingFrame value is immutable. Every
+    // stage uses the same latency, routing and playback decisions for the
+    // entire block, avoiding half applied parameter changes inside a block.
     captureSidechain(sidechainBuffer, frame);
 
     prepareMainInput(frame);
@@ -769,6 +867,16 @@ void AudioEngine::process(juce::AudioBuffer<float>& mainBuffer,
 
     updateCpuLoadMeasurement(numSamples, startTime);
 }
+
+// ============================================================================
+// Region bands
+//
+// A region band is not inserted as an isolated crossover chain. Instead its
+// extracted slice is processed, the unprocessed slice is subtracted, and the
+// resulting delta is added to the main signal. This additive reconstruction
+// preserves unity when controls are neutral and allows overlapping regions
+// without routing the whole mix through a fixed crossover order.
+// ============================================================================
 
 void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
 {
@@ -803,6 +911,10 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
                                            saturationFactorFromParameter(parameters.bandSaturationOversamplingParameters[index]->load(std::memory_order_relaxed)),
                                            parameters.bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f);
             const auto saturationActive = saturation.requiresProcessing();
+            // Extraction uses the coordinate of the wet processing path. If
+            // this band saturates, saturation's own reference compensation
+            // accounts for the maximum saturation latency; otherwise the
+            // extraction must be delayed by that shared compensation amount.
             const auto extractionDelaySamples = lookaheadLatencySamples + (saturationActive ? 0 : frame.saturationLatencySamples);
 
             lookaheadDelayLine.readBlock(extractionDelaySamples, regionInputBuffer, frame.numSamples);
@@ -815,6 +927,10 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
             transformToRoutingDomain(regionInputBuffer, routing, frame.midSideActive, frame.numSamples);
             clearUnroutedChannel(regionInputBuffer, routing, frame.numSamples);
 
+            // The detector is read from an earlier point in the same delay
+            // history than the audio it controls. That time offset is the
+            // lookahead: the envelope can react before the corresponding
+            // main-path sample reaches the gain computation.
             const auto lookaheadMs = lookaheadMsFromParameter(parameters.bandLookaheadParameters[index]->load(std::memory_order_relaxed));
             const auto lookaheadSamples = static_cast<int>(std::lround(preparedSampleRate * lookaheadMs / 1000.0f));
             const auto detectorDelaySamples = extractionDelaySamples - std::min(lookaheadSamples, extractionDelaySamples);
@@ -842,6 +958,9 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
                 clearUnroutedChannel(detectorInputBuffer, routing, frame.numSamples);
             }
 
+            // Audio and detector extraction are separate filter instances so
+            // their states cannot contaminate each other when external or
+            // time shifted detector material is selected.
             const auto& detectorInput = useExternalSidechain || useAdvancedDetector ? detectorInputBuffer : regionInputBuffer;
             regionBand.extractBlock(regionInputBuffer, regionBuffer,
                                     detectorInput, detectorBuffer,
@@ -855,6 +974,9 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
             if (! effectivelyMuted)
                 regionBand.processBlock(detectorBuffer, regionBuffer, frame.numSamples);
 
+            // Audition taps the detector-domain slice before gain processing.
+            // It intentionally answers "what is controlling this band?" rather
+            // than "what does the processed output sound like?".
             if (settings.audition)
             {
                 transformFromRoutingDomain(detectorBuffer, routing, frame.midSideActive, frame.numSamples);
@@ -869,6 +991,10 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
                 }
             }
 
+            // Region solo contributes the complete processed slice directly.
+            // The normal delta path is skipped because every unsoloed band has
+            // already been suppressed and there is no remaining full signal
+            // from which a delta needs to be reconstructed.
             if (audibleSolo)
             {
                 transformFromRoutingDomain(regionBuffer, routing, frame.midSideActive, frame.numSamples);
@@ -885,6 +1011,11 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
                 continue;
             }
 
+            // Saturation is applied to the extracted band slice, while the
+            // dynamics delta is delayed separately and reinserted afterwards.
+            // That keeps a non linear but latency compensated saturation path
+            // aligned with the linear dynamics delta instead of treating the
+            // two as one inseparable nonlinear state.
             if (saturationActive)
             {
                 for (int channel = 0; channel < frame.numChannels; ++channel)
@@ -906,6 +1037,10 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
                     auto* processed = saturationProcessedBuffer.getWritePointer(channel);
                     const auto* unprocessed = saturationReferenceBuffer.getReadPointer(channel);
 
+                    // Muting is represented as negative reconstruction of
+                    // the extracted slice: the slice is removed and no
+                    // replacement is added. This keeps mute phase aligned even
+                    // when the extraction chain introduces latency.
                     for (int sample = 0; sample < frame.numSamples; ++sample)
                     {
                         if (effectivelyMuted)
@@ -942,6 +1077,9 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
                 auto* output = frame.mainBuffer.getWritePointer(channel);
                 const auto* delta = regionBuffer.getReadPointer(channel);
 
+                    // Most samples in a narrow region are exact zero after
+                    // reconstruction. Skipping them avoids adding signed zero
+                    // or tiny numerical residue into the full mix.
                 for (int sample = 0; sample < frame.numSamples; ++sample)
                     if (delta[sample] > 0.0f || delta[sample] < 0.0f)
                         output[sample] += delta[sample];
@@ -950,6 +1088,16 @@ void AudioEngine::processRegionBands(const AudioEngine::ProcessingFrame& frame)
     }
 
 }
+
+// ============================================================================
+// Point bands
+//
+// Point bands are conventional serial EQ nodes, optionally modulated by a
+// detector and optionally saturated. Unlike regions they process the full
+// signal in place, so bypassed or muted nodes explicitly reset their filter
+// state. That prevents an old resonance or detector tail from reappearing
+// when the node is re-enabled.
+// ============================================================================
 
 void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
 {
@@ -968,6 +1116,9 @@ void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
         const auto effectivelyMuted = settings.muted && ! audibleSolo;
         const auto suppressedBySolo = frame.soloActive && ! audibleSolo;
 
+        // Inactive point bands are reset rather than merely skipped. Their
+        // filters are recursive, so stale state would otherwise become a
+        // hidden tail or a click when the band is made audible again.
         if (! active || settings.bypassed || effectivelyMuted || suppressedBySolo)
         {
             pointBand.resetStates();
@@ -984,6 +1135,10 @@ void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
                                        parameters.bandSaturationEnabledParameters[index]->load(std::memory_order_relaxed) >= 0.5f);
         const auto saturationActive = saturation.requiresProcessing();
 
+        // A neutral bell at unity gain is mathematically transparent. Taking
+        // this bypass path still advances the smoothers inside
+        // processUnityBypass(), avoiding a parameter jump when the band later
+        // becomes audible.
         if (! audibleSolo && ! saturationActive && ! pointBand.requiresProcessing())
         {
             pointBand.processUnityBypass();
@@ -992,6 +1147,10 @@ void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
 
         auto* processingBuffer = &frame.mainBuffer;
 
+        // Saturated point bands need an unprocessed parallel copy because
+        // saturation is mixed as a latency compensated difference. Without a
+        // separate reference the in-place point EQ would have already
+        // destroyed the dry comparison signal.
         if (saturationActive)
         {
             const auto pointInputDelaySamples = lookaheadLatencySamples + frame.linearLatencySamples;
@@ -1009,6 +1168,10 @@ void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
         const auto dynamicsActive = settings.dynamicsMode != 0;
         const auto lookaheadMs = lookaheadMsFromParameter(parameters.bandLookaheadParameters[index]->load(std::memory_order_relaxed));
         const auto lookaheadSamples = static_cast<int>(std::lround(preparedSampleRate * lookaheadMs / 1000.0f));
+        // Saturated bands are processed from the shared pre-linear history
+        // rather than the current in-place buffer, so their detector timing is
+        // expressed in that earlier coordinate system. Unsaturated bands use
+        // the final reported latency coordinate of the main buffer.
         const auto inputCoordinateLatency = saturationActive ? lookaheadLatencySamples + frame.linearLatencySamples
                                                              : frame.totalLatencySamples;
         const auto detectorDelaySamples = inputCoordinateLatency - std::min(lookaheadSamples, inputCoordinateLatency);
@@ -1026,6 +1189,10 @@ void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
         if ((useExternalSidechain || useAdvancedDetector) && frame.midSideActive)
             encodeMidSide(detectorInputBuffer, frame.numSamples);
 
+        // Solo uses the extracted point band rather than the full serially
+        // processed signal. That makes solo a diagnostic view of the band's
+        // contribution and prevents unrelated upstream or downstream bands
+        // from masking what the user is inspecting.
         if (audibleSolo)
         {
             pointBand.extractDetectorBlock(detectorInputBuffer, pointDetectorBuffer, frame.numSamples);
@@ -1084,6 +1251,10 @@ void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
             pointBand.processBlock(*processingBuffer, *processingBuffer, frame.numSamples);
         }
 
+        // The point EQ delta is supplied to saturation separately. The
+        // saturation processor can therefore align that already computed
+        // linear change with its own nonlinear output instead of rediscovering
+        // it after oversampling.
         if (saturationActive)
         {
             for (int channel = 0; channel < frame.numChannels; ++channel)
@@ -1114,6 +1285,9 @@ void AudioEngine::processPointBands(const AudioEngine::ProcessingFrame& frame)
 
 }
 
+// Dry/wet is mixed after all band processing but before mode transition and
+// output trim. The dry copy was captured after latency alignment, so parallel
+// paths sum coherently even when linear phase or saturation latency is active.
 void AudioEngine::applyDryWetMix(const AudioEngine::ProcessingFrame& frame)
 {
     if (frame.wetActive)
@@ -1154,6 +1328,11 @@ void AudioEngine::applyDryWetMix(const AudioEngine::ProcessingFrame& frame)
 
 }
 
+// A processing mode change is a fade out, commit, fade in sequence rather
+// than a direct crossfade between minimum and linear phase output. The two
+// structures have different latency and state trajectories, so a simultaneous
+// crossfade would not be phase coherent. Fading through silence is slightly
+// more conservative but robust and click free.
 void AudioEngine::applyModeTransition(const AudioEngine::ProcessingFrame& frame)
 {
     if (modeTransitionPosition >= 0)
@@ -1189,6 +1368,11 @@ void AudioEngine::applyModeTransition(const AudioEngine::ProcessingFrame& frame)
 
 }
 
+// Bypass is implemented inside the processor rather than by relying on host
+// bypass because the host cannot know how to align Strata's feature dependent
+// latency. The delayed input and processed output are crossfaded in the same
+// time coordinate, and gain matching is continuously estimated from smoothed
+// mean square levels rather than instantaneously chasing transients.
 void AudioEngine::applyBypassMix(const AudioEngine::ProcessingFrame& frame)
 {
     const auto measurementSamples = juce::jmin(frame.numSamples, inputBuffer.getNumSamples());
@@ -1230,6 +1414,10 @@ void AudioEngine::applyBypassMix(const AudioEngine::ProcessingFrame& frame)
 
 }
 
+// CPU load is relative to the duration of the current block and heavily
+// smoothed. The result is a stability indicator for the UI, not a precise
+// profiler measurement; instantaneous values would be dominated by timer
+// resolution and operating system scheduling jitter.
 void AudioEngine::updateCpuLoadMeasurement(int numSamples, std::int64_t startTime) noexcept
 {
     const auto elapsedMs = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - startTime) * 1000.0;
