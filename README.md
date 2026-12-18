@@ -8,9 +8,23 @@ The deployment target is Windows VST3. macOS is the development and verification
 
 ## Screenshots
 
-### Current interface
+### Adaptive regions with pre/post analysis
 
-![Strata editor rendering region bands, point bands, dynamics controls, saturation and routing](docs/images/strata-editor.png)
+![Adaptive region bands reacting whilst the input and processed-output spectra diverge](docs/images/strata-marketing-adaptive-regions.png)
+
+Adaptive region bands react as the blue input and amber processed output diverge.
+
+### Tube saturation with floating band controls
+
+![Tube saturation driven in the mid region with the floating selected-band control popup visible](docs/images/strata-marketing-saturation-popup.png)
+
+Tube saturation is driven in the mid region whilst the floating popup exposes the selected band controls.
+
+### Finished mix state
+
+![Finished demonstration state with region bands, precision bands and simultaneous pre/post analysis](docs/images/strata-marketing-finished-mix.png)
+
+The finished state combines broad region shaping, precision cuts and simultaneous pre/post analysis.
 
 ### Built-in shortcut list
 
@@ -144,13 +158,14 @@ The shortest useful path:
 5. Use the wheel over a blob for Q or bandwidth.
 6. Alt+wheel over a blob for dynamic range.
 7. Right-click a blob for shape, dynamics, routing, saturation, conversion and deletion.
-8. Press `?` or open the gear menu for the built-in shortcut list.
+8. Select a band to use the floating control popup for threshold, gain, saturation, routing and output.
+9. Press `?` or open the gear menu for the built-in shortcut list.
 
 macOS uses the physical Option key where the documentation says Alt.
 
 ## Demo material
 
-`assets/demo/multichannel-ambience-8s.wav` is an eight-second, six-channel 48 kHz ambience file intended for surround-minded evaluation. Strata itself remains stereo or mono, so the file is a test asset rather than a claim of surround processing support. `scripts/generate-multichannel-demo.py` regenerates a deterministic version of the asset. `assets/demo/strata-demo.mp4` is a short rendered demonstration video, with the ad-hoc frame harness preserved in `scripts/demo/`.
+`assets/demo/multichannel-ambience-8s.wav` is an eight-second, six-channel 48 kHz ambience file intended for surround-minded evaluation. Strata itself remains stereo or mono, so the file is a test asset rather than a claim of surround processing support. `scripts/generate-multichannel-demo.py` regenerates a deterministic version of the asset. `assets/demo/strata-marketing.mp4` is a 33-second rendered demonstration video using the plug-in's processed output audio, with the ad-hoc frame harness preserved in `scripts/demo/`.
 
 ## Architecture
 
