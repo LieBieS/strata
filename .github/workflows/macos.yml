@@ -29,7 +29,7 @@ jobs:
         run: brew install ccache
 
       - name: Cache compiler output
-        uses: actions/cache@{"message":"Not Found","documentation_url":"https://docs.github.com/rest/git/tags#get-a-tag","status":"404"}
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: ~/.ccache
           key: ccache-macos-${{ github.sha }}
