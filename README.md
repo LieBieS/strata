@@ -366,3 +366,11 @@ Compare the generated editor image against `mockups/concept-f.png`. The visual c
 ## Current status
 
 Strata is a working prototype with a broad headless test suite, deterministic visual harness and native package automation. It still needs host-by-host validation, signed public releases, a completed listening programme and broader real-time performance profiling before it should be treated as a dependable mixing tool.
+
+## Licence
+
+Strata is free software licensed under the [GNU General Public License version 3](LICENSE). You may use, study, modify and redistribute it under those terms.
+
+This licensing choice follows directly from JUCE: without a commercial JUCE licence, distributed binaries must comply with the GPLv3, so the copyleft terms apply to the combined work rather than only to these sources. Contributions are welcome, on the understanding that they are contributed under the same licence.
+
+Copyright (C) 2026 LieBieS and contributors.
